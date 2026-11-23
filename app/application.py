@@ -45,6 +45,7 @@ from app.tools_registry import (
     list_all_tools,
     list_free_tools,
 )
+from app import x402_services as x402_module
 from app.x402_services import X402Services
 
 logging.basicConfig(level=logging.INFO)
@@ -830,9 +831,9 @@ def _build_pulse_challenge(resource_url: str) -> dict:
 
     from app.models import BuildSellerRequirementsInput
 
-    built = x402_services.build_seller_requirements(
+    built = x402_module.build_seller_requirements(
         BuildSellerRequirementsInput(
-            network=x402_services.resolve_revenue_network(),
+            network=x402_module.resolve_revenue_network(),
             pay_to=settings.x402_pay_to_address,
             price=settings.pulse_price,
             scheme="exact",
@@ -876,7 +877,7 @@ def _pulse_402_response(challenge: dict, resource_url: str, extra: dict | None =
         **body,
         "x402Version": body.get("x402Version", 2),
         "error": (extra or {}).get("error") or body.get("error") or "Payment required",
-        "network": x402_services.resolve_revenue_network(),
+        "network": x402_module.resolve_revenue_network(),
         "payTo": settings.x402_pay_to_address,
         "amount": reqs[0].get("amount") if reqs else None,
         "resource": resource_url,
@@ -930,7 +931,7 @@ async def get_pulse_report(request: Request, block_depth: int = Query(default=12
     if not sig:
         return _pulse_402_response(challenge, resource_url)
 
-    verified = await x402_services.verify_from_headers(sig, challenge["header"])
+    verified = await x402_module.verify_from_headers(sig, challenge["header"])
     if not verified.get("is_valid"):
         return _pulse_402_response(
             challenge,
@@ -956,7 +957,7 @@ async def get_pulse_report(request: Request, block_depth: int = Query(default=12
         logger.error("Pulse generation failed: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
-    settled = await x402_services.settle_verified_payment(verified)
+    settled = await x402_module.settle_verified_payment(verified)
     if not settled.get("payment_settled"):
         return _pulse_402_response(
             challenge,
