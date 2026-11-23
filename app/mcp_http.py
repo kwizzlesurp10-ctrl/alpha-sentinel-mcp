@@ -22,14 +22,19 @@ SERVER_VERSION = "0.2.0"
 
 
 def mcp_tools() -> list[dict[str, Any]]:
-    return [
-        {
+    tools: list[dict[str, Any]] = []
+    for spec in TOOL_SPECS:
+        item: dict[str, Any] = {
             "name": spec["name"],
             "description": spec["description"].strip(),
             "inputSchema": spec["inputSchema"],
         }
-        for spec in TOOL_SPECS
-    ]
+        if "outputSchema" in spec:
+            item["outputSchema"] = spec["outputSchema"]
+        if "annotations" in spec:
+            item["annotations"] = spec["annotations"]
+        tools.append(item)
+    return tools
 
 
 def initialize_result(client_version: str | None = None) -> dict[str, Any]:

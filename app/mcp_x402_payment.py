@@ -171,6 +171,7 @@ async def execute_paid_mcp_tool(
             "isError": True,
             "content": [{"type": "text", "text": json.dumps(sc)}],
             "structuredContent": sc,
+            "_meta": {"x402/payment-required": sc},
         }
 
     from x402.http import (
@@ -199,6 +200,7 @@ async def execute_paid_mcp_tool(
             "isError": True,
             "content": [{"type": "text", "text": json.dumps(sc)}],
             "structuredContent": sc,
+            "_meta": {"x402/payment-required": sc},
         }
 
     # The MCP payment is a PaymentPayload object; the facilitator path expects

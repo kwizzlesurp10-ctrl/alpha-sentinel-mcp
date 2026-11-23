@@ -519,11 +519,17 @@ async def mcp_jsonrpc(request: Request):
 @api.get("/mcp/")
 @api.get("/mcp/mcp")
 async def mcp_http_info():
+    from app.mcp_http import mcp_tools
+
+    tools = mcp_tools()
     return {
         "transport": "streamable-http",
         "url": f"{settings.public_base_url.rstrip('/')}/mcp",
         "protocol": "mcp",
         "methods": ["initialize", "tools/list", "tools/call"],
+        "status": "ONLINE",
+        "toolsCount": len(tools),
+        "tools": tools,
     }
 
 
@@ -814,20 +820,161 @@ async def get_stats():
     }
 
 
-@api.get("/pulse")
-async def get_pulse_report(block_depth: int = Query(default=12, ge=1, le=100)):
-    try:
-        from app.pulse import generate_pulse_report  # optional module
+_PULSE_CHALLENGE_CACHE: dict[str, dict] = {}
 
-        return await generate_pulse_report(block_depth)
-    except ImportError:
-        raise HTTPException(
-            status_code=501,
-            detail="Pulse module not bundled in this build",
+
+def _build_pulse_challenge(resource_url: str) -> dict:
+    cached = _PULSE_CHALLENGE_CACHE.get(resource_url)
+    if cached:
+        return cached
+
+    from app.models import BuildSellerRequirementsInput
+
+    built = x402_services.build_seller_requirements(
+        BuildSellerRequirementsInput(
+            network=x402_services.resolve_revenue_network(),
+            pay_to=settings.x402_pay_to_address,
+            price=settings.pulse_price,
+            scheme="exact",
+            description="Base Mainnet live block, gas fee, and transaction activity pulse report",
+            resource_url=resource_url,
+            mime_type="application/json",
+            discoverable=settings.bazaar_discoverable,
+            discovery_method="GET",
+            discovery_input_example={"block_depth": 12},
+            discovery_output_example={
+                "network": "eip155:8453",
+                "latest_block": 1,
+                "blocks_sampled": 12,
+                "avg_base_fee_gwei": 0.01,
+            },
+            service_name=(settings.bazaar_service_name or "Alpha Sentinel")[:32],
+            service_tags=["base", "pulse", "gas", "x402"],
         )
-    except Exception as e:
-        logger.error("Pulse generation failed: %s", e)
-        raise HTTPException(status_code=500, detail=str(e)) from e
+    )
+    try:
+        from x402.http import decode_payment_required_header
+
+        pr = decode_payment_required_header(built["payment_required_header"])
+        pr_body = pr.model_dump(by_alias=True, exclude_none=True) if hasattr(pr, "model_dump") else dict(pr)
+    except Exception:
+        pr_body = {"error": "Payment required", "x402Version": 2}
+
+    entry = {
+        "header": built["payment_required_header"],
+        "requirements": built.get("requirements") or [],
+        "body": pr_body,
+    }
+    _PULSE_CHALLENGE_CACHE[resource_url] = entry
+    return entry
+
+
+def _pulse_402_response(challenge: dict, resource_url: str, extra: dict | None = None) -> JSONResponse:
+    body = challenge["body"]
+    reqs = challenge["requirements"]
+    content = {
+        **body,
+        "x402Version": body.get("x402Version", 2),
+        "error": (extra or {}).get("error") or body.get("error") or "Payment required",
+        "network": x402_services.resolve_revenue_network(),
+        "payTo": settings.x402_pay_to_address,
+        "amount": reqs[0].get("amount") if reqs else None,
+        "resource": resource_url,
+        "accepts": body.get("accepts") or reqs,
+    }
+    if extra:
+        content.update({k: v for k, v in extra.items() if v is not None})
+    content = {k: v for k, v in content.items() if v is not None}
+    return JSONResponse(
+        status_code=402,
+        content=content,
+        headers={
+            "PAYMENT-REQUIRED": challenge["header"],
+            "Access-Control-Expose-Headers": "PAYMENT-REQUIRED,PAYMENT-RESPONSE",
+        },
+    )
+
+
+@api.get("/pulse")
+@api.post("/pulse")
+async def get_pulse_report(request: Request, block_depth: int = Query(default=12, ge=1, le=100)):
+    from app.deploy_env import is_vercel_production
+    from app.pulse import generate_pulse_report
+    from app.tool_payment_gate import (
+        _seller_ready_for_settlement,
+        payment_signature_from_request,
+        settlement_receipt_header,
+    )
+
+    if is_vercel_production():
+        ready, reason = _seller_ready_for_settlement()
+        if not ready:
+            return JSONResponse(
+                status_code=503,
+                headers={"Retry-After": "120"},
+                content={"error": "x402_seller_misconfigured", "detail": reason},
+            )
+
+    resource_url = resource_url_from_path(str(request.url.path))
+    try:
+        challenge = _build_pulse_challenge(resource_url)
+    except Exception as exc:
+        logger.warning("Pulse challenge build failed: %s", exc)
+        return JSONResponse(
+            status_code=503,
+            headers={"Retry-After": "30"},
+            content={"error": "challenge_unavailable", "detail": str(exc)[:200]},
+        )
+
+    sig = payment_signature_from_request(request)
+    if not sig:
+        return _pulse_402_response(challenge, resource_url)
+
+    verified = await x402_services.verify_from_headers(sig, challenge["header"])
+    if not verified.get("is_valid"):
+        return _pulse_402_response(
+            challenge,
+            resource_url,
+            extra={
+                "error": "Payment verification failed",
+                "invalid_reason": verified.get("invalid_reason"),
+            },
+        )
+
+    depth = block_depth
+    if request.method == "POST":
+        params = await _request_params(request)
+        if params.get("block_depth") is not None:
+            try:
+                depth = max(1, min(int(params["block_depth"]), 100))
+            except (TypeError, ValueError):
+                pass
+
+    try:
+        report = await generate_pulse_report(depth)
+    except Exception as exc:
+        logger.error("Pulse generation failed: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    settled = await x402_services.settle_verified_payment(verified)
+    if not settled.get("payment_settled"):
+        return _pulse_402_response(
+            challenge,
+            resource_url,
+            extra={
+                "error": "Payment settlement failed",
+                "invalid_reason": settled.get("settlement_error")
+                or settled.get("invalid_reason")
+                or "settlement_failed",
+                "settlement_error": settled.get("settlement_error"),
+            },
+        )
+
+    headers = {"Access-Control-Expose-Headers": "PAYMENT-REQUIRED,PAYMENT-RESPONSE"}
+    receipt = settlement_receipt_header(settled.get("settlement"))
+    if receipt:
+        headers["PAYMENT-RESPONSE"] = receipt
+    return JSONResponse(status_code=200, content=report, headers=headers)
 
 
 @api.get("/ledger/{name}")
