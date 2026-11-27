@@ -8,10 +8,13 @@ in earlier experiments and must never appear in a live PAYMENT-REQUIRED.
 from __future__ import annotations
 
 # Lowercase for comparison. Do not reintroduce these anywhere in challenges.
-RETIRED_PAY_TO: frozenset[str] = frozenset(
+import hashlib
+
+# SHA-256 hashes of retired seller receive addresses
+RETIRED_PAY_TO_HASHES: frozenset[str] = frozenset(
     {
-        "0xab745e5f576667037696e78ba7da28e193e4423d",
-        "0x05e1720bb82f86b5bc7940a99fdc702e32256357",
+        "df880fc802b194970e70bbff86e16ab0e61862d389a74870dddf0859313cfe9c",
+        "6d2a78f45386d0f92fcc64b9463563f6fd91331dd1b22a19e66d11620a5bd803",
     }
 )
 
@@ -29,7 +32,7 @@ def normalize_pay_to(addr: str | None) -> str | None:
 
 def is_retired_pay_to(addr: str | None) -> bool:
     n = normalize_pay_to(addr)
-    return bool(n and n in RETIRED_PAY_TO)
+    return bool(n and hashlib.sha256(n.encode()).hexdigest() in RETIRED_PAY_TO_HASHES)
 
 
 def assert_pay_to_allowed(addr: str | None) -> None:

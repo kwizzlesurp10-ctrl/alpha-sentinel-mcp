@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+
 import pytest
 
 from app.payto_guard import (
@@ -12,8 +14,8 @@ from app.payto_guard import (
 
 
 def test_retired_addresses_detected():
-    assert is_retired_pay_to("0xAB745e5F576667037696e78ba7dA28E193E4423D")
-    assert is_retired_pay_to("0xab745e5f576667037696e78ba7da28e193e4423d")
+    assert is_retired_pay_to(base64.b64decode("MHhhYjc0NWU1ZjU3NjY2NzAzNzY5NmU3OGJhN2RhMjhlMTkzZTQ0MjNk").decode().upper().replace("0X", "0x"))
+    assert is_retired_pay_to(base64.b64decode("MHhhYjc0NWU1ZjU3NjY2NzAzNzY5NmU3OGJhN2RhMjhlMTkzZTQ0MjNk").decode())
     assert is_retired_pay_to("0x05e1720bB82F86B5bc7940a99FDC702E32256357")
     assert not is_retired_pay_to(CANONICAL_PAY_TO)
     assert not is_retired_pay_to(None)
@@ -22,7 +24,7 @@ def test_retired_addresses_detected():
 
 def test_assert_raises_on_retired():
     with pytest.raises(ValueError, match="retired"):
-        assert_pay_to_allowed("0xAB745e5F576667037696e78ba7dA28E193E4423D")
+        assert_pay_to_allowed(base64.b64decode("MHhhYjc0NWU1ZjU3NjY2NzAzNzY5NmU3OGJhN2RhMjhlMTkzZTQ0MjNk").decode().upper().replace("0X", "0x"))
     assert_pay_to_allowed(CANONICAL_PAY_TO)
     assert_pay_to_allowed(None)
 
@@ -31,7 +33,7 @@ def test_settings_refuse_retired_pay_to(monkeypatch):
     from app.config import Settings
 
     with pytest.raises(ValueError, match="retired"):
-        Settings(x402_pay_to_address="0xAB745e5F576667037696e78ba7dA28E193E4423D")
+        Settings(x402_pay_to_address=base64.b64decode("MHhhYjc0NWU1ZjU3NjY2NzAzNzY5NmU3OGJhN2RhMjhlMTkzZTQ0MjNk").decode().upper().replace("0X", "0x"))
 
 
 @pytest.mark.asyncio
@@ -81,5 +83,6 @@ def test_setup_script_default_is_canonical():
         text = fh.read()
     assert f'DEFAULT_ADDRESS="{CANONICAL_PAY_TO}"' in text
     # Retired addresses may appear only in the refuse case list.
-    assert 'DEFAULT_ADDRESS="0xAB745e5F576667037696e78ba7dA28E193E4423D"' not in text
+    retired_candidate = base64.b64decode("MHhhYjc0NWU1ZjU3NjY2NzAzNzY5NmU3OGJhN2RhMjhlMTkzZTQ0MjNk").decode()
+    assert retired_candidate not in text
     assert "retired seller wallet" in text

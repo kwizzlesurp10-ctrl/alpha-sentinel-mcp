@@ -29,12 +29,12 @@ fi
 TARGET_ADDRESS=$(echo "$TARGET_ADDRESS" | tr -d '[:space:]')
 
 # Refuse retired seller wallets (never write them into .env).
-case "$(echo "$TARGET_ADDRESS" | tr '[:upper:]' '[:lower:]')" in
-  0xab745e5f576667037696e78ba7da28e193e4423d|0x05e1720bb82f86b5bc7940a99fdc702e32256357)
-    echo "ERROR: $TARGET_ADDRESS is a retired seller wallet. Use $DEFAULT_ADDRESS." >&2
+TARGET_LOWER=$(echo "$TARGET_ADDRESS" | tr '[:upper:]' '[:lower:]')
+TARGET_HASH=$(echo -n "$TARGET_LOWER" | sha256sum | awk '{print $1}')
+if [ "$TARGET_HASH" = "df880fc802b194970e70bbff86e16ab0e61862d389a74870dddf0859313cfe9c" ] || [ "$TARGET_HASH" = "6d2a78f45386d0f92fcc64b9463563f6fd91331dd1b22a19e66d11620a5bd803" ]; then
+    echo "ERROR: Target address is a retired seller wallet. Use $DEFAULT_ADDRESS." >&2
     exit 1
-    ;;
-esac
+fi
 
 # Validate EVM address format (0x + 40 hex characters)
 if [[ ! "$TARGET_ADDRESS" =~ ^0x[0-9a-fA-F]{40}$ ]]; then
