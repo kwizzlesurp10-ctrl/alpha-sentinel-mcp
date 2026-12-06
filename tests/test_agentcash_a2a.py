@@ -239,6 +239,15 @@ async def test_openapi_marks_paid_tools_for_agentcash(client):
     assert info.get("price") or info.get("price_usdc")
     assert "402" in (op.get("responses") or {})
 
+    for method in ("get", "post"):
+        pulse_op = spec["paths"]["/pulse"][method]
+        assert pulse_op.get("x-payment-required") is True
+        pulse_info = pulse_op.get("x-payment-info") or {}
+        assert pulse_info.get("network")
+        assert pulse_info.get("price") == {"mode": "fixed", "currency": "USD", "amount": "0.05"}
+        assert pulse_info.get("protocols") == [{"x402": {}}]
+        assert "402" in (pulse_op.get("responses") or {})
+
 
 def test_redis_client_not_required_for_catalog():
     from app.redis_client import configured

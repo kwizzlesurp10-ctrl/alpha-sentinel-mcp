@@ -8,11 +8,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.config import parse_price, settings
 from app.payments import (
     paid_catalog,
     public_base_url,
     seller_pay_to,
     settlement_network,
+    usdc_atomic,
 )
 from app.tools_registry import (
     PAID_TOOLS,
@@ -69,6 +71,25 @@ def _payment_info(tool_name: str) -> dict[str, Any]:
     }
 
 
+def _pulse_payment_info() -> dict[str, Any]:
+    price_usd = parse_price(settings.pulse_price)
+    return {
+        "protocol": "x402",
+        "protocols": [{"x402": {}}],
+        "agentcash": True,
+        "network": settlement_network(),
+        "price": {
+            "mode": "fixed",
+            "currency": "USD",
+            "amount": f"{price_usd:.2f}",
+        },
+        "price_usdc": price_usd,
+        "amount": usdc_atomic(price_usd),
+        "payTo": seller_pay_to(),
+        "asset": "USDC",
+    }
+
+
 def decorate_openapi(schema: dict[str, Any]) -> dict[str, Any]:
     """Mark paid routes for AgentCash; keep the rest (tests hit /health etc.)."""
     info = schema.setdefault("info", {})
@@ -95,12 +116,16 @@ def decorate_openapi(schema: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(methods, dict):
             continue
         tool = http_path_to_tool(path)
-        paid = (tool in PAID_TOOLS and path.startswith("/tools/") and not path.endswith("/sample")) if tool else False
+        is_pulse = path == "/pulse"
+        paid = (
+            is_pulse
+            or ((tool in PAID_TOOLS and path.startswith("/tools/") and not path.endswith("/sample")) if tool else False)
+        )
         for method, op in list(methods.items()):
             if method.startswith("x-") or not isinstance(op, dict):
                 continue
-            if paid and tool:
-                pay = _payment_info(tool)
+            if paid and (is_pulse or tool):
+                pay = _pulse_payment_info() if is_pulse else _payment_info(tool)
                 op["x-payment-info"] = pay
                 op["x-payment-required"] = True
                 op["x-x402"] = True
