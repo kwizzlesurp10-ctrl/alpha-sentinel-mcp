@@ -344,3 +344,27 @@ async def test_a2a_duplicate_payment_on_completed_task_preserves_artifacts(clien
     assert result["status"]["state"] == "completed"
     assert _contains_price_usd(result) == MOCK_BTC_USD
     assert result.get("artifacts")
+
+
+@pytest.mark.asyncio
+async def test_server_json_and_agent_card_version_alignment(client):
+    server_resp = await client.get("/server.json")
+    assert server_resp.status_code == 200
+    server_doc = server_resp.json()
+    assert server_doc["name"] == "io.github.kwizzlesurp10-ctrl/alpha-sentinel-mcp"
+    assert server_doc["version"] == "0.2.1"
+
+    card_resp = await client.get("/.well-known/agent-card.json")
+    assert card_resp.status_code == 200
+    card = card_resp.json()
+    assert card["protocolVersion"] == "0.3.0"
+    assert card["version"] == "0.2.1"
+    assert card["preferredTransport"] == "JSONRPC"
+    assert card["supportedInterfaces"] == [
+        {
+            "url": f"{card['url']}",
+            "protocolBinding": "JSONRPC",
+            "protocolVersion": "0.3",
+        }
+    ]
+

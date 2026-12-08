@@ -4,7 +4,7 @@
   "protocolVersion": "2024-11-05",
   "name": "io.github.kwizzlesurp10-ctrl/alpha-sentinel-mcp",
   "title": "Alpha Sentinel \u2014 Predictive Alpha & On-chain Market Intelligence",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Agent-Ready Market Research Data & On-chain Market Intelligence MCP Server. Provides statistical Z-score volatility alerts, multi-source sentiment aggregation, multi-factor crypto risk scoring, and executive market intelligence reports via x402 Monetized API (USDC on Base).",
   "keywords": [
     "Predictive Alpha",

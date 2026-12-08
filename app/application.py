@@ -57,7 +57,7 @@ assert_pay_to_allowed(settings.x402_pay_to_address)
 app = FastAPI(
     title="Alpha Sentinel MCP Server",
     description="Market Intelligence x402 Marketplace — predictive crypto intel for AI agents.",
-    version="0.2.0",
+    version="0.2.1",
     contact={"name": "Keith Severson", "email": settings.contact_email},
     docs_url="/openapi",
 )
@@ -303,7 +303,7 @@ async def health_check():
     return {
         "status": status,
         "service": "alpha-sentinel-api",
-        "version": "0.2.0",
+        "version": "0.2.1",
         "timestamp": _now_iso(),
         "components": {
             "api": "running",
@@ -729,6 +729,11 @@ async def agent_json_endpoint():
 @api.get("/.well-known/mcp/server-card.json")
 async def mcp_manifest():
     return JSONResponse(content=mcp_well_known())
+
+
+@api.get("/server.json")
+async def server_json_endpoint():
+    return JSONResponse(content=json.loads((_ROOT_DIR / "server.json").read_text(encoding="utf-8")))
 
 
 @api.get("/.well-known/x402")

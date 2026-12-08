@@ -87,7 +87,7 @@ def llms_txt() -> str:
 
 
 def agent_card() -> dict[str, Any]:
-    """A2A Protocol v1.0 Agent Card for ecosystem discovery.
+    """A2A Protocol v0.3 Agent Card for ecosystem discovery.
 
     Skills are 1:1 with TOOL_SPECS. `url` is the JSON-RPC Send Message / Get Task
     endpoint. Payment is advertised as x402 + AgentCash (USDC).
@@ -118,8 +118,9 @@ def agent_card() -> dict[str, Any]:
             "and sentiment analysis via x402 MCP / AgentCash pay-per-call."
         ),
         "url": f"{base}/a2a",
-        "version": "0.2.0",
-        "protocolVersion": "1.0",
+        "preferredTransport": "JSONRPC",
+        "version": "0.2.1",
+        "protocolVersion": "0.3.0",
         "provider": {
             "organization": "SEVTECH",
             "url": "https://github.com/kwizzlesurp10-ctrl/alpha-sentinel-mcp",
@@ -131,17 +132,7 @@ def agent_card() -> dict[str, Any]:
             {
                 "url": f"{base}/a2a",
                 "protocolBinding": "JSONRPC",
-                "protocolVersion": "1.0",
-            },
-            {
-                "url": f"{base}/mcp",
-                "protocolBinding": "HTTP+JSON",
-                "protocolVersion": "1.0",
-            },
-            {
-                "url": f"{base}/.well-known/x402",
-                "protocolBinding": "HTTP+JSON",
-                "protocolVersion": "1.0",
+                "protocolVersion": "0.3",
             },
         ],
         "additionalInterfaces": [
@@ -208,7 +199,7 @@ def mcp_well_known() -> dict[str, Any]:
         "protocolVersion": "2024-11-05",
         "name": "io.github.kwizzlesurp10-ctrl/alpha-sentinel-mcp",
         "title": "Alpha Sentinel — Predictive Alpha & On-chain Market Intelligence",
-        "version": "0.2.0",
+        "version": "0.2.1",
         "description": (
             "Agent-Ready Market Research Data & On-chain Market Intelligence MCP Server. "
             "Provides statistical Z-score volatility alerts, multi-source sentiment "
@@ -309,6 +300,7 @@ def robots_txt() -> str:
             "Allow: /.well-known/mcp",
             "Allow: /.well-known/x402",
             "Allow: /.well-known/agent-card.json",
+            "Allow: /server.json",
             "Allow: /docs",
             "Allow: /llms.txt",
             "",
@@ -319,6 +311,7 @@ def robots_txt() -> str:
             "Allow: /.well-known/mcp",
             "Allow: /.well-known/x402",
             "Allow: /.well-known/agent-card.json",
+            "Allow: /server.json",
             "Allow: /docs",
             "Allow: /llms.txt",
             "",
@@ -330,6 +323,7 @@ def robots_txt() -> str:
             "Allow: /.well-known/mcp",
             "Allow: /.well-known/x402",
             "Allow: /.well-known/agent-card.json",
+            "Allow: /server.json",
             "Allow: /docs",
             "Allow: /llms.txt",
             "",
@@ -339,6 +333,7 @@ def robots_txt() -> str:
             "Allow: /.well-known/mcp",
             "Allow: /.well-known/x402",
             "Allow: /.well-known/agent-card.json",
+            "Allow: /server.json",
             "Allow: /docs",
             "Allow: /llms.txt",
             "",
