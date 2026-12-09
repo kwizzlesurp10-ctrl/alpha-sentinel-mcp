@@ -13,6 +13,7 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.routing import APIRouter
 
+from app import x402_services as x402_module
 from app.agent_surface import (
     agent_card,
     llms_txt,
@@ -45,7 +46,6 @@ from app.tools_registry import (
     list_all_tools,
     list_free_tools,
 )
-from app import x402_services as x402_module
 from app.x402_services import X402Services
 
 logging.basicConfig(level=logging.INFO)

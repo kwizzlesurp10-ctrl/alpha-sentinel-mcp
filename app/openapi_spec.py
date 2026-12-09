@@ -125,7 +125,11 @@ def decorate_openapi(schema: dict[str, Any]) -> dict[str, Any]:
             if method.startswith("x-") or not isinstance(op, dict):
                 continue
             if paid and (is_pulse or tool):
-                pay = _pulse_payment_info() if is_pulse else _payment_info(tool)
+                if is_pulse:
+                    pay = _pulse_payment_info()
+                else:
+                    assert tool is not None
+                    pay = _payment_info(tool)
                 op["x-payment-info"] = pay
                 op["x-payment-required"] = True
                 op["x-x402"] = True

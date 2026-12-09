@@ -19,7 +19,7 @@ async def _rpc_call(client: httpx.AsyncClient, rpc_url: str, method: str, params
     )
     res.raise_for_status()
     payload = res.json()
-    if "error" in payload and payload["error"]:
+    if payload.get("error"):
         raise RuntimeError(f"RPC {method} error: {payload['error']}")
     return payload.get("result")
 
