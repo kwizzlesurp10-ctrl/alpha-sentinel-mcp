@@ -266,8 +266,8 @@ def test_report_flags_component_failure_when_price_is_present():
     assert not any("@$0.00" in k for k in summary["key_signals"])
 
 
-def test_macro_proxy_without_posts_is_incomplete():
-    """Sentiment built only from Fear & Greed with zero posts is not complete data."""
+def test_macro_proxy_is_labelled_not_treated_as_failure():
+    """Fear & Greed-only sentiment is lower quality but must not fail the report."""
     from app.intelligence.reports import generate_executive_summary
 
     bundle = {
@@ -275,13 +275,41 @@ def test_macro_proxy_without_posts_is_incomplete():
             "price": {"data": {"price_usd": 100.0, "change_24h": 1.0}},
             "volatility": {"data": {"alert_level": "NORMAL"}},
             "sentiment": {"data": {"overall": {"sentiment": "bearish", "total_posts_analyzed": 0},
-                                   "components_failed": ["no_symbol_posts"]}},
+                                   "sentiment_quality": "macro_proxy"},
+                          "sentiment_quality": "macro_proxy"},
             "risk": {"data": {"individual": {"btc": {"risk_level": "LOW"}}}},
         }
     }
     summary = generate_executive_summary(bundle, "daily")
-    assert summary["data_complete"] is False
-    assert "btc" in summary["unavailable_symbols"]
+    assert summary["data_complete"] is True
+    assert summary["unavailable_symbols"] == []
+
+
+def test_partial_report_is_delivered_and_flagged():
+    """A report with one resolvable symbol is returned, not a bare 502."""
+    import asyncio
+
+    async def fail_eth(symbol):
+        if symbol.lower() in ("eth", "ethereum"):
+            raise RuntimeError("429 Too Many Requests")
+        return {"symbol": "btc", "coingecko_id": "bitcoin", "price_usd": 47000.0,
+                "change_24h": -1.0, "volume_24h": 1e10,
+                "timestamp": "2026-12-14T00:00:00+00:00"}
+
+    import app.intelligence.reports as R
+    original = R.fetch_price_from_coingecko
+    R.fetch_price_from_coingecko = fail_eth
+    try:
+        out = asyncio.run(R.generate_market_report_endpoint("daily", ["btc", "eth"], "json"))
+    finally:
+        R.fetch_price_from_coingecko = original
+
+    assert out["success"] is True          # a report was produced
+    assert out["metadata"]["data_complete"] is False
+    assert out["metadata"]["data_quality"] == "partial"
+    assert "eth" in out["metadata"]["failed_symbols"]
+    assert any("UNAVAILABLE" in k for k in out["report"]["executive_summary"]["key_signals"])
+    assert not any("@$0.00" in k for k in out["report"]["executive_summary"]["key_signals"])
 
 
 def test_report_aborts_when_no_symbol_resolves():
@@ -300,6 +328,8 @@ def test_report_aborts_when_no_symbol_resolves():
         R.fetch_price_from_coingecko = original
     assert out["success"] is False
     assert "report" not in out
+    assert out["metadata"]["data_quality"] == "unavailable"
+    assert out["metadata"]["symbols_analyzed"] == 0
     assert "failed_symbols" in out
 
 

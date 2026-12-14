@@ -147,22 +147,27 @@ async def generate_market_report_endpoint(
         # De-duplicate: a symbol can fail several components.
         failed_symbols = list(dict.fromkeys(failed_symbols))
         data_complete = all(_symbol_complete(intelligence_bundle.get(s, {})) for s in symbols)
-        if symbols and not any(_symbol_complete(intelligence_bundle.get(s, {})) for s in symbols):
-            # Nothing resolved: do not return a report full of UNAVAILABLE rows.
-            logger.error("Report aborted: no intelligence resolved for %s", symbols)
+        priced = [s for s in symbols if "error" not in intelligence_bundle.get(s, {}).get("price", {})]
+        if symbols and not priced:
+            # No price at all: there is no report to write.
+            logger.error("Report aborted: no price data for %s", symbols)
             return {
                 "success": False,
                 "error": "All intelligence sources failed for every requested symbol",
                 "failed_symbols": list(symbols),
                 "metadata": {"total_symbols_analyzed": 0, "symbols_analyzed": 0,
                              "failed_symbols": list(symbols), "data_complete": False,
+                             "data_quality": "unavailable", "sentiment_quality": "unknown",
                              "cost_usd": round(total_cost, 2)},
                 "format_requested": format,
                 "cost_usd": total_cost,
             }
 
         return {
-            "success": data_complete,
+            # success = a report was produced. Completeness is reported separately
+            # as data_complete/data_quality so partial results are deliverable
+            # and visible instead of being turned into a bare 502.
+            "success": True,
             "report": {
                 "type": report_type,
                 "generated_at": datetime.now(UTC).isoformat(),
@@ -177,6 +182,15 @@ async def generate_market_report_endpoint(
                 "symbols_analyzed": sum(1 for s in symbols if _symbol_complete(intelligence_bundle.get(s, {}))),
                 "failed_symbols": failed_symbols,
                 "data_complete": data_complete,
+                "data_quality": "complete" if data_complete else "partial",
+                "sentiment_quality": (
+                    "symbol_level"
+                    if any(
+                        intelligence_bundle.get(s, {}).get("sentiment", {})
+                        .get("data", {}).get("sentiment_quality") == "symbol_level"
+                        for s in symbols
+                    ) else "macro_proxy"
+                ),
                 "cost_usd": round(total_cost, 2),
                 "data_sources": ["coingecko", "twitter", "reddit"],
                 "processing_time_seconds": round(_time.perf_counter() - started, 3),
@@ -224,6 +238,8 @@ def _symbol_complete(bundle: dict) -> bool:
             return False
         if block.get("components_failed"):
             return False
+    # A macro-proxy sentiment is lower quality but not a failure; it is
+    # surfaced as sentiment_quality rather than marking the report incomplete.
         # Sentiment with no per-symbol posts is not real sentiment data.
         if component == "sentiment" and block.get("success") is not False:
             payload = block.get("data", block)

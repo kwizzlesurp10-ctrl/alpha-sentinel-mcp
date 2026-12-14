@@ -156,8 +156,11 @@ async def aggregate_sentiment_endpoint(
                     ),
                 },
                 "by_symbol": sentiment_data,
-                "components_failed": [] if _sentiment_is_symbol_level({"by_symbol": sentiment_data})
-                else ["no_symbol_posts"],
+                "components_failed": [],
+                "sentiment_quality": (
+                    "symbol_level" if _sentiment_is_symbol_level({"by_symbol": sentiment_data})
+                    else "macro_proxy"
+                ),
             },
             "symbols": symbols,
             "sources_used": ["fear_greed_index"],
