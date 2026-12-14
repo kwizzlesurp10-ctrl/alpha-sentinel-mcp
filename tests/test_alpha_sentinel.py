@@ -333,6 +333,54 @@ def test_report_aborts_when_no_symbol_resolves():
     assert "failed_symbols" in out
 
 
+def test_report_reuses_warmed_history_for_risk(monkeypatch):
+    """Risk must not cause a second history burst per symbol."""
+    import asyncio
+
+    import app.intelligence.reports as R
+    import app.intelligence.price_feed as pf
+
+    history_calls = []
+
+    async def counting_history(symbol, days=1, currency="usd"):
+        history_calls.append((symbol, days))
+        return [{"timestamp": 1797152100000, "price": 47000.0}] * 50
+
+    monkeypatch.setattr(pf, "get_price_history", counting_history)
+    monkeypatch.setattr(R, "get_price_history", counting_history)
+
+    async def fake_price(symbol):
+        return {"symbol": symbol, "coingecko_id": "x", "price_usd": 47000.0,
+                "change_24h": -1.0, "volume_24h": 1e10,
+                "timestamp": "2026-12-14T00:00:00+00:00"}
+
+    monkeypatch.setattr(R, "fetch_price_from_coingecko", fake_price)
+
+    async def fake_vol(symbol, window_minutes=60, z_threshold=2.0):
+        return {"success": True, "data": {"alert_level": "NORMAL", "data_points": 50}}
+
+    monkeypatch.setattr(R, "analyze_volatility_endpoint", fake_vol)
+
+    async def fake_risk(symbols, include_factors=None):
+        return {"success": True, "data": {"individual": {symbols[0]: {"risk_level": "LOW"}}}}
+
+    monkeypatch.setattr(R, "calculate_risk_score_endpoint", fake_risk)
+
+    async def fake_sent(symbols, sources=None, window_minutes=60):
+        return {"success": True,
+                "data": {"overall": {"sentiment": "neutral", "total_posts_analyzed": 5},
+                         "by_symbol": {s: {"total_posts": 5, "macro_proxy": False} for s in symbols}},
+                "sentiment_quality": "symbol_level", "components_failed": []}
+
+    monkeypatch.setattr(R, "aggregate_sentiment_endpoint", fake_sent)
+
+    out = asyncio.run(R.generate_market_report_endpoint("daily", ["btc", "eth"], "json"))
+    # One warm-up read per symbol, plus whatever the components themselves need.
+    warm = [c for c in history_calls if c[1] == 7]
+    assert len(warm) == 2, f"expected one 7d warm-up per symbol, got {warm}"
+    assert out["metadata"]["data_complete"] is True
+
+
 def test_price_feed_uses_short_ttl_cache(monkeypatch):
     """Second read within the TTL is served without another upstream call."""
     import asyncio

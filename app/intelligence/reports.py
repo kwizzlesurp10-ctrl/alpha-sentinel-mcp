@@ -4,7 +4,7 @@ import logging
 from datetime import UTC, datetime
 
 from app.config import settings
-from app.intelligence.price_feed import fetch_price_from_coingecko
+from app.intelligence.price_feed import fetch_price_from_coingecko, get_price_history
 from app.intelligence.risk import calculate_risk_score_endpoint
 from app.intelligence.sentiment import aggregate_sentiment_endpoint
 from app.intelligence.volatility import analyze_volatility_endpoint
@@ -92,6 +92,14 @@ async def generate_market_report_endpoint(
                 logger.warning(f"Sentiment analysis failed for {symbol}: {e}")
                 sent_data = {"error": str(e)}
                 failed_symbols.append(symbol)
+
+            # Warm the 7-day history cache once so risk's own fetch (and its
+            # BTC correlation fetch) reuse this read instead of bursting more
+            # CoinGecko requests in the same report.
+            try:
+                await get_price_history(symbol, days=7)
+            except Exception as e:
+                logger.warning("History warm-up failed for %s: %s", symbol, e)
 
             # Calculate risk
             try:
