@@ -53,19 +53,22 @@ async def generate_market_report_endpoint(
         # Calculate lookback period
         lookback_days = {"daily": 1, "weekly": 7, "monthly": 30}[report_type]
         
-        # Gather all intelligence data
+        # Gather all intelligence data. Upstream failures are recorded per symbol
+        # with the real error; they are never substituted with zeros or defaults.
         intelligence_bundle = {}
-        
+        failed_symbols: list[str] = []
+
         for symbol in symbols:
             logger.info(f"Generating report data for {symbol}...")
-            
+
             # Fetch current price
             try:
                 price_data = await fetch_price_from_coingecko(symbol)
             except Exception as e:
                 logger.warning(f"Price fetch failed for {symbol}: {e}")
                 price_data = {"error": str(e)}
-            
+                failed_symbols.append(symbol)
+
             # Analyze volatility
             try:
                 vol_data = await analyze_volatility_endpoint(
@@ -76,7 +79,8 @@ async def generate_market_report_endpoint(
             except Exception as e:
                 logger.warning(f"Volatility analysis failed for {symbol}: {e}")
                 vol_data = {"error": str(e)}
-            
+                failed_symbols.append(symbol)
+
             # Aggregate sentiment
             try:
                 sent_data = await aggregate_sentiment_endpoint(
@@ -87,7 +91,8 @@ async def generate_market_report_endpoint(
             except Exception as e:
                 logger.warning(f"Sentiment analysis failed for {symbol}: {e}")
                 sent_data = {"error": str(e)}
-            
+                failed_symbols.append(symbol)
+
             # Calculate risk
             try:
                 risk_data = await calculate_risk_score_endpoint(
@@ -97,12 +102,31 @@ async def generate_market_report_endpoint(
             except Exception as e:
                 logger.warning(f"Risk assessment failed for {symbol}: {e}")
                 risk_data = {"error": str(e)}
-            
+                failed_symbols.append(symbol)
+
+            # Mark which components actually succeeded so downstream consumers
+            # can distinguish "missing" from "failed".
+            component_errors = []
+            if isinstance(price_data, dict) and "error" in price_data:
+                component_errors.append("price")
+            if isinstance(vol_data, dict) and vol_data.get("error"):
+                component_errors.append("volatility")
+            if isinstance(sent_data, dict) and not sent_data.get("success"):
+                component_errors.append("sentiment")
+            if isinstance(risk_data, dict) and not risk_data.get("success"):
+                component_errors.append("risk")
+
+            if component_errors:
+                failed_symbols.append(symbol)
+        # The loop appends per component; de-duplicate before returning.
+
             intelligence_bundle[symbol] = {
                 "price": price_data,
                 "volatility": vol_data,
                 "sentiment": sent_data,
                 "risk": risk_data,
+                "components_ok": [c for c in ("price", "volatility", "sentiment", "risk") if c not in component_errors],
+                "components_failed": component_errors,
             }
         
         # Generate executive summary
@@ -120,8 +144,25 @@ async def generate_market_report_endpoint(
             settings.risk_assessment_price_usd * len(symbols)
         )
         
+        # De-duplicate: a symbol can fail several components.
+        failed_symbols = list(dict.fromkeys(failed_symbols))
+        data_complete = all(_symbol_complete(intelligence_bundle.get(s, {})) for s in symbols)
+        if symbols and not any(_symbol_complete(intelligence_bundle.get(s, {})) for s in symbols):
+            # Nothing resolved: do not return a report full of UNAVAILABLE rows.
+            logger.error("Report aborted: no intelligence resolved for %s", symbols)
+            return {
+                "success": False,
+                "error": "All intelligence sources failed for every requested symbol",
+                "failed_symbols": list(symbols),
+                "metadata": {"total_symbols_analyzed": 0, "symbols_analyzed": 0,
+                             "failed_symbols": list(symbols), "data_complete": False,
+                             "cost_usd": round(total_cost, 2)},
+                "format_requested": format,
+                "cost_usd": total_cost,
+            }
+
         return {
-            "success": True,
+            "success": data_complete,
             "report": {
                 "type": report_type,
                 "generated_at": datetime.now(UTC).isoformat(),
@@ -133,6 +174,9 @@ async def generate_market_report_endpoint(
             },
             "metadata": {
                 "total_symbols_analyzed": len(symbols),
+                "symbols_analyzed": sum(1 for s in symbols if _symbol_complete(intelligence_bundle.get(s, {}))),
+                "failed_symbols": failed_symbols,
+                "data_complete": data_complete,
                 "cost_usd": round(total_cost, 2),
                 "data_sources": ["coingecko", "twitter", "reddit"],
                 "processing_time_seconds": round(_time.perf_counter() - started, 3),
@@ -157,58 +201,142 @@ async def generate_market_report_endpoint(
         }
 
 
+def _symbol_complete(bundle: dict) -> bool:
+    """True only when every component is present and successful.
+
+    Components fail in two shapes: a top-level {"error": ...} or a block with
+    success=False. Sentiment may also succeed while carrying a
+    components_failed marker (zero per-symbol posts), which is incomplete.
+    """
+    if not isinstance(bundle, dict):
+        return False
+    price = bundle.get("price")
+    if not isinstance(price, dict) or "error" in price:
+        return False
+    price_payload = price.get("data", price)
+    if not isinstance(price_payload, dict) or "price_usd" not in price_payload:
+        return False
+    for component in ("volatility", "sentiment", "risk"):
+        block = bundle.get(component)
+        if not isinstance(block, dict):
+            return False
+        if block.get("error") or block.get("success") is False:
+            return False
+        if block.get("components_failed"):
+            return False
+        # Sentiment with no per-symbol posts is not real sentiment data.
+        if component == "sentiment" and block.get("success") is not False:
+            payload = block.get("data", block)
+            if isinstance(payload, dict) and payload.get("components_failed"):
+                return False
+    return True
+
+
+def _price_view(data: dict) -> dict:
+    """Return price fields only when a real price exists; never default to 0.0."""
+    p_info = data.get("price", {})
+    if not isinstance(p_info, dict):
+        return {}
+    if "error" in p_info:
+        return {"error": p_info["error"]}
+    p_data = p_info.get("data", p_info)
+    if not isinstance(p_data, dict) or "price_usd" not in p_data:
+        return {"error": "no price data"}
+    return p_data
+
+
 def generate_executive_summary(
     intelligence: dict,
     report_type: str
 ) -> dict:
     """Generate AI-readable executive summary from intelligence bundle.
-    
+
     Creates a concise, actionable summary for downstream agents.
+    Symbols with incomplete data are reported as unavailable and excluded
+    from trend/opportunity calculations instead of being rendered as zeros.
     """
     summary_points = []
     overall_trend = "neutral"
-    
+    unavailable: list[str] = []
+
     for symbol, data in intelligence.items():
         # Extract key signals
-        p_info = data.get("price", {})
-        p_data = p_info.get("data", p_info) if isinstance(p_info, dict) else {}
-        price_usd = p_data.get("price_usd", 0.0) if isinstance(p_data, dict) else 0.0
-        price_change = p_data.get("change_24h", 0.0) if isinstance(p_data, dict) else 0.0
+        p_info = _price_view(data)
+        if "error" in p_info:
+            unavailable.append(symbol)
+            summary_points.append(
+                f"{symbol.upper()} @UNAVAILABLE (data error: {p_info['error'][:120]})"
+            )
+            continue
 
-        sentiment_cat = data.get("sentiment", {}).get("data", {}).get("overall", {}).get("sentiment", "neutral")
-        risk_level = data.get("risk", {}).get("data", {}).get("individual", {}).get(symbol, {}).get("risk_level", "UNKNOWN")
-        alert_level = data.get("volatility", {}).get("data", {}).get("alert_level", "NORMAL")
-        
-        # Build signal string
+        price_usd = p_data = p_info.get("price_usd")
+        price_change = p_info.get("change_24h", 0.0)
+        if price_usd is None:
+            unavailable.append(symbol)
+            summary_points.append(f"{symbol.upper()} @UNAVAILABLE (missing price_usd)")
+            continue
+
+        sent_info = data.get("sentiment", {})
+        sent_data = sent_info.get("data", sent_info) if isinstance(sent_info, dict) else {}
+        sentiment_cat = "unknown"
+        if isinstance(sent_data, dict):
+            sentiment_cat = (sent_data.get("overall") or {}).get("sentiment", "unknown")
+
+        risk_info = data.get("risk", {})
+        risk_data = risk_info.get("data", risk_info) if isinstance(risk_info, dict) else {}
+        risk_level = "unknown"
+        if isinstance(risk_data, dict):
+            risk_level = (risk_data.get("individual") or {}).get(symbol, {}).get("risk_level", "unknown")
+
+        vol_info = data.get("volatility", {})
+        vol_data = vol_info.get("data", vol_info) if isinstance(vol_info, dict) else {}
+        alert_level = "unknown"
+        if isinstance(vol_data, dict):
+            alert_level = vol_data.get("alert_level", "unknown")
+
+        # Build signal string, marking unknown factors rather than inventing values
         signals = [
-            f"{symbol.upper()} @${price_usd:.2f}",
-            f"{'▲' if price_change > 0 else '▼'}{abs(price_change):.2f}%",
+            f"{symbol.upper()} @${float(price_usd):.2f}",
+            f"{'▲' if float(price_change) > 0 else '▼'}{abs(float(price_change)):.2f}%",
             f"sentiment={sentiment_cat}",
             f"risk={risk_level}",
             f"volatility={alert_level}",
         ]
-        
+        if sentiment_cat == "unknown":
+            signals[-3] = "sentiment=unknown"
+        if risk_level == "unknown":
+            signals[-2] = "risk=unknown"
+        if alert_level == "unknown":
+            signals[-1] = "volatility=unknown"
+
         summary_points.append(" | ".join(signals))
-        
-        # Determine overall trend
-        if sentiment_cat == "bullish" and risk_level in ["LOW", "MEDIUM"]:
-            overall_trend = max(overall_trend, "bullish", key=lambda x: ["neutral", "bearish", "bullish"].index(x))
-        elif sentiment_cat == "bearish" and risk_level in ["LOW", "MEDIUM"]:
-            overall_trend = max(overall_trend, "bearish", key=lambda x: ["neutral", "bearish", "bullish"].index(x))
-    
+
+        # Determine overall trend only from fully-available symbols
+        if sentiment_cat in ("bullish", "bearish") and risk_level in ("LOW", "MEDIUM"):
+            rank = {"neutral": 0, "bearish": 1, "bullish": 2}
+            if rank[sentiment_cat] > rank[overall_trend]:
+                overall_trend = sentiment_cat
+
+    complete = [s for s in intelligence if s not in unavailable and _symbol_complete(intelligence[s])]
+    critical = [
+        k for k, v in intelligence.items()
+        if not _price_view(v).get("error")
+        and (v.get("risk", {}).get("data", {}) or {}).get("individual", {}).get(k, {}).get("risk_level") == "CRITICAL"
+    ]
+    opportunities = [
+        s for s in summary_points
+        if "@" in s and "sentiment=bullish" in s and "risk=LOW" in s and "UNAVAILABLE" not in s
+    ]
+
     return {
         "report_type": report_type,
         "signal_count": len(summary_points),
         "key_signals": summary_points[:5],  # Top 5 signals
-        "overall_market_trend": overall_trend,
-        "high_risk_assets": [
-            k for k, v in intelligence.items()
-            if v.get("risk", {}).get("data", {}).get("individual", {}).get(k, {}).get("risk_level") == "CRITICAL"
-        ],
-        "actionable_opportunities": len([
-            s for s in summary_points
-            if "bullish" in s and "LOW" in s
-        ]),
+        "overall_market_trend": overall_trend if complete else "unavailable",
+        "high_risk_assets": critical,
+        "actionable_opportunities": len(opportunities),
+        "unavailable_symbols": [s for s in intelligence if s not in complete],
+        "data_complete": len(complete) == len(intelligence),
     }
 
 

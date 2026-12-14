@@ -45,6 +45,12 @@ async def fetch_fear_greed_index() -> dict:
 
 
 def _symbol_sentiment_from_fng(symbol: str, fng: dict) -> dict:
+    """Macro-proxy sentiment.
+
+    This is a market-wide Fear & Greed reading, NOT per-symbol social sentiment.
+    It is labelled as such on every record so consumers cannot mistake it for
+    aggregated X/Reddit posts.
+    """
     return {
         "average_score": fng["score"],
         "category": fng["category"],
@@ -59,6 +65,8 @@ def _symbol_sentiment_from_fng(symbol: str, fng: dict) -> dict:
         "sources_analyzed": ["fear_greed_index"],
         "window_minutes": 1440,
         "macro_proxy": True,
+        "is_symbol_sentiment": False,
+        "note": "Market-wide Fear & Greed proxy; no per-symbol social posts were analyzed.",
         "symbol": symbol,
         "fear_greed": fng,
     }
@@ -83,6 +91,19 @@ async def sentiment_from_sources(
             aggregated[sym]["degraded_sources"] = degraded
 
     return aggregated
+
+
+def _sentiment_is_symbol_level(data: dict) -> bool:
+    """True only when the payload carries real per-symbol post counts."""
+    if not isinstance(data, dict):
+        return False
+    by_symbol = data.get("by_symbol")
+    if not isinstance(by_symbol, dict) or not by_symbol:
+        return False
+    return any(
+        not entry.get("macro_proxy", False) and int(entry.get("total_posts", 0)) > 0
+        for entry in by_symbol.values() if isinstance(entry, dict)
+    )
 
 
 async def aggregate_sentiment_endpoint(
@@ -128,11 +149,21 @@ async def aggregate_sentiment_endpoint(
                     "weighted_score": round(weighted_avg, 3),
                     "total_posts_analyzed": total_posts,
                     "method": "fear_greed_macro_proxy",
+                    "is_symbol_sentiment": False,
+                    "note": (
+                        "Market-wide Fear & Greed proxy applied to each symbol. "
+                        "No per-symbol social posts were analyzed; total_posts_analyzed is 0 by design."
+                    ),
                 },
                 "by_symbol": sentiment_data,
+                "components_failed": [] if _sentiment_is_symbol_level({"by_symbol": sentiment_data})
+                else ["no_symbol_posts"],
             },
             "symbols": symbols,
             "sources_used": ["fear_greed_index"],
+            "symbols_with_real_posts": sum(
+                1 for s in sentiment_data.values() if not s.get("macro_proxy", False)
+            ),
             "sources_requested": sources,
             "window_minutes": window_minutes,
             "cost_usd": settings.sentiment_analysis_price_usd,

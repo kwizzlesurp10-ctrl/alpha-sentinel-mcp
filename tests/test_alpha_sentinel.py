@@ -182,6 +182,142 @@ async def test_fetch_price_integration_requires_payment(client, mock_coingecko_a
 
 
 # ============================================================================
+# Intelligence report integrity tests
+# ============================================================================
+
+def _good_symbol(symbol, price, change, sentiment="bullish", risk="LOW", vol="NORMAL"):
+    return {
+        "price": {"data": {"price_usd": price, "change_24h": change}},
+        "volatility": {"data": {"alert_level": vol}},
+        "sentiment": {"data": {"overall": {"sentiment": sentiment, "total_posts_analyzed": 12}}},
+        "risk": {"data": {"individual": {symbol: {"risk_level": risk}}}},
+    }
+
+
+def _broken_price_symbol(symbol, err):
+    return {
+        "price": {"error": err},
+        "volatility": {"data": {"alert_level": "NORMAL"}},
+        "sentiment": {"data": {"overall": {"sentiment": "bearish"}}},
+        "risk": {"data": {"individual": {symbol: {"risk_level": "UNKNOWN"}}}},
+    }
+
+
+def test_report_never_fabricates_zero_price_for_failed_symbol():
+    """A 429 on one coin must not render as @$0.00 or as a valid signal."""
+    from app.intelligence.reports import generate_executive_summary
+
+    summary = generate_executive_summary(
+        {"btc": _good_symbol("btc", 47608, -1.83),
+         "eth": _broken_price_symbol("eth", "Client error '429 Too Many Requests'")},
+        "daily",
+    )
+    assert summary["data_complete"] is False
+    assert "eth" in summary["unavailable_symbols"]
+    assert not any("@$0.00" in k for k in summary["key_signals"]), "fabricated zero price"
+    assert any("UNAVAILABLE" in k for k in summary["key_signals"])
+    assert summary["overall_market_trend"] in ("bullish", "neutral", "bearish")
+
+
+def test_report_marks_all_data_incomplete_when_no_prices():
+    from app.intelligence.reports import generate_executive_summary
+
+    summary = generate_executive_summary({"btc": {"price": {"data": {}}}}, "daily")
+    assert summary["data_complete"] is False
+    assert "btc" in summary["unavailable_symbols"]
+    assert summary["overall_market_trend"] == "unavailable"
+
+
+def test_report_complete_when_all_symbols_resolve():
+    from app.intelligence.reports import generate_executive_summary
+
+    summary = generate_executive_summary(
+        {"btc": _good_symbol("btc", 47608, -1.83),
+         "eth": _good_symbol("eth", 1486.2, -0.21, sentiment="bearish")},
+        "daily",
+    )
+    assert summary["data_complete"] is True
+    assert summary["unavailable_symbols"] == []
+
+
+def test_report_flags_component_failure_when_price_is_present():
+    """A sentiment upstream failure must mark the symbol incomplete, not silently pass."""
+    from app.intelligence.reports import generate_executive_summary
+
+    bundle = {
+        "btc": {
+            "price": {"data": {"price_usd": 100.0, "change_24h": 1.0}},
+            "volatility": {"data": {"alert_level": "NORMAL"}},
+            "sentiment": {"data": {"overall": {"sentiment": "bullish"}, "components_failed": []}},
+            "risk": {"data": {"individual": {"btc": {"risk_level": "LOW"}}}},
+        },
+        "eth": {
+            "price": {"data": {"price_usd": 50.0, "change_24h": 0.5}},
+            "volatility": {"data": {"alert_level": "NORMAL"}},
+            "sentiment": {"success": False, "error": "upstream boom"},
+            "risk": {"data": {"individual": {"eth": {"risk_level": "LOW"}}}},
+        },
+    }
+    summary = generate_executive_summary(bundle, "daily")
+    assert summary["data_complete"] is False
+    assert "eth" in summary["unavailable_symbols"]
+    eth_signal = next(k for k in summary["key_signals"] if k.startswith("ETH"))
+    assert "sentiment=unknown" in eth_signal
+    assert not any("@$0.00" in k for k in summary["key_signals"])
+
+
+def test_macro_proxy_without_posts_is_incomplete():
+    """Sentiment built only from Fear & Greed with zero posts is not complete data."""
+    from app.intelligence.reports import generate_executive_summary
+
+    bundle = {
+        "btc": {
+            "price": {"data": {"price_usd": 100.0, "change_24h": 1.0}},
+            "volatility": {"data": {"alert_level": "NORMAL"}},
+            "sentiment": {"data": {"overall": {"sentiment": "bearish", "total_posts_analyzed": 0},
+                                   "components_failed": ["no_symbol_posts"]}},
+            "risk": {"data": {"individual": {"btc": {"risk_level": "LOW"}}}},
+        }
+    }
+    summary = generate_executive_summary(bundle, "daily")
+    assert summary["data_complete"] is False
+    assert "btc" in summary["unavailable_symbols"]
+
+
+def test_report_aborts_when_no_symbol_resolves():
+    """If nothing resolves, return an error rather than an all-UNAVAILABLE report."""
+    import asyncio
+
+    async def boom(symbol):
+        raise RuntimeError("429 Too Many Requests")
+
+    import app.intelligence.reports as R
+    original = R.fetch_price_from_coingecko
+    R.fetch_price_from_coingecko = boom
+    try:
+        out = asyncio.run(R.generate_market_report_endpoint("daily", ["btc", "eth"], "json"))
+    finally:
+        R.fetch_price_from_coingecko = original
+    assert out["success"] is False
+    assert "report" not in out
+    assert "failed_symbols" in out
+
+
+def test_sentiment_proxy_is_labelled_as_macro_not_social():
+    """The Fear & Greed proxy must be identifiable as a macro proxy."""
+    from app.intelligence.sentiment import _symbol_sentiment_from_fng
+
+    fng = {"source": "alternative.me_fear_greed", "index_value": 22,
+           "classification": "Extreme Fear", "category": "bearish",
+           "score": -0.56, "timestamp": "1767000000"}
+    rec = _symbol_sentiment_from_fng("btc", fng)
+    assert rec["macro_proxy"] is True
+    assert rec["is_symbol_sentiment"] is False
+    assert rec["total_posts"] == 0
+    assert "note" in rec
+
+
+# ============================================================================
 # Helper Fixtures
 # ============================================================================
 
