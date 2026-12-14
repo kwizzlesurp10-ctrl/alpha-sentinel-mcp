@@ -285,6 +285,41 @@ def test_macro_proxy_is_labelled_not_treated_as_failure():
     assert summary["unavailable_symbols"] == []
 
 
+def test_risk_falls_back_to_shorter_history_when_7d_is_limited(monkeypatch):
+    """A 429 on days=7 degrades to days=1 instead of failing the risk call."""
+    import asyncio
+
+    import app.intelligence.price_feed as pf
+    import app.intelligence.risk as R
+
+    calls = []
+
+    async def fake_history(symbol, days=1, currency="usd"):
+        calls.append((symbol, days))
+        if days == 7 and symbol == "eth":
+            raise RuntimeError("429 Too Many Requests")
+        return [{"timestamp": 1797152100000 + i * 60000, "price": 47000.0 - i} for i in range(60)]
+
+    # risk.py imports these inside the function, so patch the modules it
+    # resolves from rather than the risk namespace.
+    monkeypatch.setattr(pf, "get_price_history", fake_history)
+
+    async def fake_price(symbol):
+        return {"symbol": symbol, "coingecko_id": "x", "price_usd": 47000.0,
+                "change_24h": -1.0, "volume_24h": 1e10,
+                "timestamp": "2026-12-14T00:00:00+00:00"}
+
+    monkeypatch.setattr(pf, "fetch_price_from_coingecko", fake_price)
+
+    out = asyncio.run(R.calculate_risk_score_endpoint(["eth"]))
+    assert out["success"] is True
+    assert calls[0] == ("eth", 7)
+    assert ("eth", 1) in calls
+    assert out["data"]["individual"]["eth"]["window_days"] == 1
+    # BTC's 7d series is available, so its correlation uses the full window.
+    assert out["data"]["individual"]["eth"]["correlation_source"] == "btc_7d"
+
+
 def test_partial_report_is_delivered_and_flagged():
     """A report with one resolvable symbol is returned, not a bare 502."""
     import asyncio

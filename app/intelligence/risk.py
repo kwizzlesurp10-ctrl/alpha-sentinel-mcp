@@ -192,7 +192,15 @@ async def calculate_risk_score_endpoint(
         risk_assessments = {}
 
         for symbol in symbols:
-            history = await get_price_history(symbol, days=7)
+            try:
+                history = await get_price_history(symbol, days=7)
+                history_window_days = 7
+            except Exception as e:
+                # Some gateways rate-limit the longer window; fall back to the
+                # shorter one and record it rather than failing the assessment.
+                logger.warning("7d history unavailable for %s (%s); using 1d", symbol, e)
+                history = await get_price_history(symbol, days=1)
+                history_window_days = 1
             prices = [float(p["price"]) for p in history if p.get("price")]
             vol = calculate_z_score(prices, threshold=settings.volatility_z_score_threshold)
             max_z = max((abs(z) for z in vol.get("z_scores") or [0.0]), default=0.0)
@@ -209,7 +217,13 @@ async def calculate_risk_score_endpoint(
             else:
                 market_cap = "small"
 
-            btc_hist = await get_price_history("btc", days=7)
+            try:
+                btc_hist = await get_price_history("btc", days=7)
+                correlation_source = "btc_7d"
+            except Exception:
+                logger.warning("BTC 7d history unavailable; using 1d for correlation")
+                btc_hist = await get_price_history("btc", days=1)
+                correlation_source = "btc_1d"
             btc_prices = [float(p["price"]) for p in btc_hist if p.get("price")]
             correlation = 0.7
             n = min(len(prices), len(btc_prices))
@@ -231,6 +245,8 @@ async def calculate_risk_score_endpoint(
                 market_cap_tier=market_cap,
                 correlation_btc=float(correlation),
             )
+            risk_data["window_days"] = history_window_days
+            risk_data["correlation_source"] = correlation_source
             risk_assessments[symbol] = risk_data
         
         # Calculate portfolio-level risk (if multiple symbols)
