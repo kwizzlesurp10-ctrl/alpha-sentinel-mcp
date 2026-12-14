@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 # transient 429/502/503 into a successful read instead of a failed report.
 _RETRY_STATUSES = {429, 502, 503}
 _RETRY_DELAY_S = 1.0
-_MAX_ATTEMPTS = 2
+_MAX_ATTEMPTS = 3
 
 # Short-TTL cache so a report's price + volatility + risk calls share one
 # upstream read per symbol instead of firing several CoinGecko requests in a
@@ -64,12 +64,14 @@ async def _get_with_retry(
     params: dict | None = None,
     headers: dict | None = None,
 ) -> "httpx.Response":
-    """GET with one bounded retry on rate-limit/blip statuses.
+    """GET with a bounded retry (3 attempts) on rate-limit/blip statuses.
 
-    CoinGecko's free tier 429s per IP, and the report needs several calls per
-    symbol; a single retry converts most transient failures into data instead
-    of an all-UNAVAILABLE report. Non-retryable statuses return immediately.
+    CoinGecko's free tier 429s per IP, and a report needs several calls per
+    symbol. Retrying with backoff lets a rate-limit blip clear within the
+    request instead of producing an all-UNAVAILABLE report. Persistent
+    failures return the last response so the caller can record the error.
     """
+    backoff = _RETRY_DELAY_S
     for attempt in range(1, _MAX_ATTEMPTS + 1):
         response = await _get_once(client, url, params=params, headers=headers)
         if not _should_retry(response):
@@ -84,7 +86,8 @@ async def _get_with_retry(
             "CoinGecko %s on %s (attempt %d/%d); retrying",
             response.status_code, url, attempt, _MAX_ATTEMPTS,
         )
-        await asyncio.sleep(_RETRY_DELAY_S * attempt)
+        await asyncio.sleep(backoff)
+        backoff *= 1.6
     return response
 
 

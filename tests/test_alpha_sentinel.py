@@ -506,7 +506,7 @@ def test_price_feed_gives_up_after_bounded_retries(monkeypatch):
     with pytest.raises(Exception):
         asyncio.run(pf.fetch_price_from_coingecko("btc"))
     assert len(calls) == pf._MAX_ATTEMPTS, "must stop after bounded attempts"
-    assert pf._MAX_ATTEMPTS == 2, "one retry, not an unbounded loop"
+    assert pf._MAX_ATTEMPTS == 3, "bounded to a couple of retries, not unbounded"
 
 
 def test_sentiment_proxy_is_labelled_as_macro_not_social():
