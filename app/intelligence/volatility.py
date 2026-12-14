@@ -79,7 +79,8 @@ def calculate_z_score(prices: list[float], threshold: float) -> dict:
 async def analyze_volatility_endpoint(
     symbol: str,
     window_minutes: int = 60,
-    z_threshold: float = 2.0
+    z_threshold: float = 2.0,
+    history: list | None = None
 ) -> dict:
     """Analyze price volatility with statistical anomaly detection.
     
@@ -103,11 +104,14 @@ async def analyze_volatility_endpoint(
         if not (0.1 <= z_threshold <= 5.0):
             raise ValueError("Z-threshold must be 0.1-5.0")
         
-        # Get historical data
         # Convert minutes to days (CoinGecko API uses days)
         days = max(1, round(window_minutes / (24 * 60)))
-        
-        history = await get_price_history(symbol, days=days)
+
+        # Reuse a history series the report already fetched so a report does
+        # not issue one request per component.
+        if history is None:
+            history = await get_price_history(symbol, days=days)
+        history_days = days if history is not None else 0
         prices = [point["price"] for point in history]
         
         if not prices:
@@ -139,6 +143,7 @@ async def analyze_volatility_endpoint(
             "data": volatility_metrics,
             "symbol": symbol,
             "window_minutes": window_minutes,
+            "history_days": history_days,
             "threshold_used": z_threshold,
             "cost_usd": settings.volatility_alerts_price_usd,
             "timestamp": datetime.now(UTC).isoformat(),

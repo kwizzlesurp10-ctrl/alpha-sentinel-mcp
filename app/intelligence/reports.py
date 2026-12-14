@@ -73,12 +73,28 @@ async def generate_market_report_endpoint(
                 price_data = {"error": str(e)}
                 failed_symbols.append(symbol)
 
-            # Analyze volatility
+            # Fetch the history window once and share it with volatility and
+            # risk. A report previously made one history call per component
+            # plus a correlation call, which is what tripped the rate limit.
+            symbol_history = None
+            if "error" not in price_data:
+                try:
+                    symbol_history = await get_price_history(symbol, days=7)
+                    history_days = 7
+                except Exception:
+                    try:
+                        symbol_history = await get_price_history(symbol, days=1)
+                        history_days = 1
+                    except Exception as e:
+                        logger.warning("History unavailable for %s: %s", symbol, e)
+
+            # Analyze volatility (reusing the warmed series when available)
             try:
                 vol_data = await analyze_volatility_endpoint(
                     symbol=symbol,
                     window_minutes=lookback_days * 24 * 60,
                     z_threshold=settings.volatility_z_score_threshold,
+                    history=symbol_history,
                 )
             except Exception as e:
                 logger.warning(f"Volatility analysis failed for {symbol}: {e}")
@@ -97,13 +113,7 @@ async def generate_market_report_endpoint(
                 sent_data = {"error": str(e)}
                 failed_symbols.append(symbol)
 
-            # Warm the 7-day history cache once so risk's own fetch (and its
-            # BTC correlation fetch) reuse this read instead of bursting more
-            # CoinGecko requests in the same report.
-            try:
-                await get_price_history(symbol, days=7)
-            except Exception as e:
-                logger.warning("History warm-up failed for %s: %s", symbol, e)
+            # Calculate risk (reuses the warmed 7-day series from the cache)
 
             # Calculate risk
             try:

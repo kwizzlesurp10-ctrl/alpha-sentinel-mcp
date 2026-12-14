@@ -393,8 +393,8 @@ def test_report_reuses_warmed_history_for_risk(monkeypatch):
 
     monkeypatch.setattr(R, "fetch_price_with_fallback", fake_price)
 
-    async def fake_vol(symbol, window_minutes=60, z_threshold=2.0):
-        return {"success": True, "data": {"alert_level": "NORMAL", "data_points": 50}}
+    async def fake_vol(symbol, window_minutes=60, z_threshold=2.0, history=None):
+        return {"success": True, "data": {"alert_level": "NORMAL", "data_points": len(history or [])}}
 
     monkeypatch.setattr(R, "analyze_volatility_endpoint", fake_vol)
 
@@ -414,7 +414,9 @@ def test_report_reuses_warmed_history_for_risk(monkeypatch):
     out = asyncio.run(R.generate_market_report_endpoint("daily", ["btc", "eth"], "json"))
     # One warm-up read per symbol, plus whatever the components themselves need.
     warm = [c for c in history_calls if c[1] == 7]
-    assert len(warm) == 2, f"expected one 7d warm-up per symbol, got {warm}"
+    assert len(warm) == 2, f"expected one 7d read per symbol, got {warm}"
+    # Neither component should trigger a separate history fetch.
+    assert len(history_calls) == 2, f"expected exactly 2 history calls total, got {history_calls}"
     assert out["metadata"]["data_complete"] is True
 
 
