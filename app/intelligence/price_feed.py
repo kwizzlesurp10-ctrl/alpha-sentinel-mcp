@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import time
 from datetime import UTC, datetime
 
 import httpx
@@ -15,6 +16,33 @@ logger = logging.getLogger(__name__)
 _RETRY_STATUSES = {429, 502, 503}
 _RETRY_DELAY_S = 1.0
 _MAX_ATTEMPTS = 2
+
+# Short-TTL cache so a report's price + volatility + risk calls share one
+# upstream read per symbol instead of firing several CoinGecko requests in a
+# burst (which is what trips the free-tier rate limit).
+_PRICE_CACHE_TTL_S = 30.0
+_HISTORY_CACHE_TTL_S = 60.0
+_price_cache: dict[str, tuple[float, dict]] = {}
+_history_cache: dict[tuple[str, int], tuple[float, list]] = {}
+
+
+def _now_mono() -> float:
+    return time.monotonic()
+
+
+def _cache_get(cache: dict, key: str) -> dict | list | None:
+    entry = cache.get(key)
+    if not entry:
+        return None
+    expires_at, value = entry
+    if expires_at < _now_mono():
+        cache.pop(key, None)
+        return None
+    return value
+
+
+def _cache_put(cache: dict, key: str, value: dict | list, ttl_s: float) -> None:
+    cache[key] = (_now_mono() + ttl_s, value)
 
 
 def _should_retry(response: "httpx.Response") -> bool:
@@ -101,6 +129,9 @@ async def fetch_price_from_coingecko(symbol: str) -> dict:
         HTTPError on API failure
     """
     coin_id = resolve_coingecko_id(symbol)
+    cached_price = _cache_get(_price_cache, f"price:{coin_id}")
+    if cached_price is not None:
+        return cached_price
     url = f"{settings.coingecko_base_url}/simple/price"
     params = {
         "ids": coin_id,
@@ -122,7 +153,7 @@ async def fetch_price_from_coingecko(symbol: str) -> dict:
             raise ValueError(f"Symbol '{symbol}' (CoinGecko ID: '{coin_id}') not found on CoinGecko")
         
         price_data = data[coin_id]
-        return {
+        result = {
             "symbol": symbol.lower(),
             "coingecko_id": coin_id,
             "price_usd": price_data["usd"],
@@ -130,6 +161,8 @@ async def fetch_price_from_coingecko(symbol: str) -> dict:
             "volume_24h": price_data.get("usd_24h_vol", 0.0),
             "timestamp": datetime.now(UTC).isoformat(),
         }
+        _cache_put(_price_cache, f"price:{coin_id}", result, _PRICE_CACHE_TTL_S)
+        return result
 
 
 async def get_price_history(
@@ -148,6 +181,10 @@ async def get_price_history(
         List of OHLCV data points
     """
     coin_id = resolve_coingecko_id(symbol)
+    cache_key = f"history:{coin_id}:{days}"
+    cached_history = _cache_get(_history_cache, cache_key)
+    if cached_history is not None:
+        return cached_history
     url = f"{settings.coingecko_base_url}/coins/{coin_id}/market_chart"
     params: dict[str, str | int] = {
         "vs_currency": currency,
@@ -166,13 +203,15 @@ async def get_price_history(
         prices = data.get("prices", [])
         
         # Convert to structured format
-        return [
+        result = [
             {
                 "timestamp": ts,
                 "price": price,
             }
             for ts, price in prices
         ]
+        _cache_put(_history_cache, cache_key, result, _HISTORY_CACHE_TTL_S)
+        return result
 
 
 async def fetch_price_from_coinbase(symbol: str) -> dict:

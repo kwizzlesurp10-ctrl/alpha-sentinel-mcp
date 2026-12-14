@@ -30,6 +30,18 @@ def idempotency_memory_store(monkeypatch):
     pid.clear()
 
 
+@pytest.fixture(autouse=True)
+def _clear_price_feed_cache():
+    """Isolate the module-level TTL caches between tests."""
+    from app.intelligence import price_feed as pf
+
+    pf._price_cache.clear()
+    pf._history_cache.clear()
+    yield
+    pf._price_cache.clear()
+    pf._history_cache.clear()
+
+
 @pytest.fixture
 def mock_coingecko_api(monkeypatch):
     """Patch httpx.AsyncClient.get used by the live price_feed module."""

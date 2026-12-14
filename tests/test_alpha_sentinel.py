@@ -333,6 +333,36 @@ def test_report_aborts_when_no_symbol_resolves():
     assert "failed_symbols" in out
 
 
+def test_price_feed_uses_short_ttl_cache(monkeypatch):
+    """Second read within the TTL is served without another upstream call."""
+    import asyncio
+
+    import app.intelligence.price_feed as pf
+
+    calls = []
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {"bitcoin": {"usd": 47000, "usd_24h_change": -1.0, "usd_24h_vol": 1e10}}
+
+        def raise_for_status(self):
+            return None
+
+    async def counting_get(self, url, *args, **kwargs):
+        calls.append(url)
+        return FakeResponse()
+
+    monkeypatch.setattr("httpx.AsyncClient.get", counting_get)
+    monkeypatch.setattr(pf, "_RETRY_DELAY_S", 0)
+
+    first = asyncio.run(pf.fetch_price_from_coingecko("btc"))
+    second = asyncio.run(pf.fetch_price_from_coingecko("btc"))
+    assert first["price_usd"] == second["price_usd"] == 47000
+    assert len(calls) == 1, "second read should come from cache"
+
+
 def test_price_feed_retries_one_transient_429(monkeypatch):
     """A single 429 is retried; the read succeeds instead of failing the tool."""
     import app.intelligence.price_feed as pf
