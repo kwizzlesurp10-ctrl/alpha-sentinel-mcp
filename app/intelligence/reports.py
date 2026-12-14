@@ -4,7 +4,11 @@ import logging
 from datetime import UTC, datetime
 
 from app.config import settings
-from app.intelligence.price_feed import fetch_price_from_coingecko, get_price_history
+from app.intelligence.price_feed import (
+    fetch_price_from_coingecko,
+    fetch_price_with_fallback,
+    get_price_history,
+)
 from app.intelligence.risk import calculate_risk_score_endpoint
 from app.intelligence.sentiment import aggregate_sentiment_endpoint
 from app.intelligence.volatility import analyze_volatility_endpoint
@@ -63,7 +67,7 @@ async def generate_market_report_endpoint(
 
             # Fetch current price
             try:
-                price_data = await fetch_price_from_coingecko(symbol)
+                price_data = await fetch_price_with_fallback(symbol)
             except Exception as e:
                 logger.warning(f"Price fetch failed for {symbol}: {e}")
                 price_data = {"error": str(e)}
@@ -293,12 +297,21 @@ def generate_executive_summary(
             )
             continue
 
-        price_usd = p_data = p_info.get("price_usd")
-        price_change = p_info.get("change_24h", 0.0)
+        price_usd = p_info.get("price_usd")
         if price_usd is None:
             unavailable.append(symbol)
             summary_points.append(f"{symbol.upper()} @UNAVAILABLE (missing price_usd)")
             continue
+
+        # Fallback sources may not carry a 24h change; None means unknown,
+        # and is rendered as n/a rather than a fabricated flat line.
+        price_change = p_info.get("change_24h")
+        if price_change is None:
+            change_text = "change=n/a"
+        else:
+            change_text = f"{'▲' if float(price_change) > 0 else '▼'}{abs(float(price_change)):.2f}%"
+        volume = p_info.get("volume_24h")
+        volume_text = f"vol=${float(volume):.0f}" if volume is not None else "vol=n/a"
 
         sent_info = data.get("sentiment", {})
         sent_data = sent_info.get("data", sent_info) if isinstance(sent_info, dict) else {}
@@ -321,7 +334,8 @@ def generate_executive_summary(
         # Build signal string, marking unknown factors rather than inventing values
         signals = [
             f"{symbol.upper()} @${float(price_usd):.2f}",
-            f"{'▲' if float(price_change) > 0 else '▼'}{abs(float(price_change)):.2f}%",
+            change_text,
+            volume_text,
             f"sentiment={sentiment_cat}",
             f"risk={risk_level}",
             f"volatility={alert_level}",

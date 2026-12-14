@@ -119,6 +119,70 @@ def resolve_coingecko_id(symbol: str) -> str:
     return SYMBOL_MAP.get(sym, sym)
 
 
+_COINBASE_PRODUCTS = {
+    "btc": "BTC", "eth": "ETH", "sol": "SOL", "xrp": "XRP", "doge": "DOGE",
+    "ada": "ADA", "avax": "AVAX", "link": "LINK", "dot": "DOT", "ltc": "LTC",
+    "bch": "BCH", "etc": "ETC", "xlm": "XLM", "yfi": "YFI", "trx": "TRX",
+}
+
+
+def _looks_like_rate_limit(exc: BaseException) -> bool:
+    text = f"{type(exc).__name__} {exc}".upper()
+    return "429" in text or "TOO MANY REQUESTS" in text or "RATE LIMIT" in text
+
+
+async def _fetch_price_coinbase_spot(symbol: str) -> dict | None:
+    """Spot price from Coinbase, used only when CoinGecko is rate-limiting.
+
+    Change and volume are unknown here, so they are None (never 0.0) and the
+    caller renders them as unavailable rather than inventing a flat line.
+    """
+    product = _COINBASE_PRODUCTS.get(symbol.lower())
+    if not product:
+        return None
+    url = f"https://api.exchange.coinbase.com/products/{product}-USD/ticker"
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await _get_with_retry(client, url)
+    except Exception:
+        return None
+    if response.status_code != 200:
+        return None
+    try:
+        payload = response.json()
+        price_usd = float(payload["price"])
+    except Exception:
+        return None
+    return {
+        "symbol": symbol.lower(),
+        "coingecko_id": None,
+        "price_usd": price_usd,
+        "change_24h": None,
+        "volume_24h": None,
+        "price_source": "coinbase_spot",
+        "timestamp": datetime.now(UTC).isoformat(),
+    }
+
+
+async def fetch_price_with_fallback(symbol: str) -> dict:
+    """CoinGecko price, with a Coinbase spot fallback on rate limiting.
+
+    The fallback keeps the price component usable when the free tier 429s a
+    caller; unknown 24h change/volume are reported as None so no zero is
+    fabricated.
+    """
+    try:
+        return await fetch_price_from_coingecko(symbol)
+    except Exception as exc:
+        if not _looks_like_rate_limit(exc):
+            raise
+        fallback = await _fetch_price_coinbase_spot(symbol)
+        if fallback is None:
+            raise
+        logger.warning("CoinGecko rate-limited %s; used Coinbase spot", symbol)
+        return fallback
+
+
 async def fetch_price_from_coingecko(symbol: str) -> dict:
     """Fetch real-time price from CoinGecko API.
     

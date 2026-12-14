@@ -326,18 +326,19 @@ def test_partial_report_is_delivered_and_flagged():
 
     async def fail_eth(symbol):
         if symbol.lower() in ("eth", "ethereum"):
-            raise RuntimeError("429 Too Many Requests")
+            # Non-rate-limit: the Coinbase fallback must not mask this failure.
+            raise RuntimeError("upstream 502")
         return {"symbol": "btc", "coingecko_id": "bitcoin", "price_usd": 47000.0,
                 "change_24h": -1.0, "volume_24h": 1e10,
                 "timestamp": "2026-12-14T00:00:00+00:00"}
 
     import app.intelligence.reports as R
-    original = R.fetch_price_from_coingecko
-    R.fetch_price_from_coingecko = fail_eth
+    original = R.fetch_price_with_fallback
+    R.fetch_price_with_fallback = fail_eth
     try:
         out = asyncio.run(R.generate_market_report_endpoint("daily", ["btc", "eth"], "json"))
     finally:
-        R.fetch_price_from_coingecko = original
+        R.fetch_price_with_fallback = original
 
     assert out["success"] is True          # a report was produced
     assert out["metadata"]["data_complete"] is False
@@ -352,15 +353,16 @@ def test_report_aborts_when_no_symbol_resolves():
     import asyncio
 
     async def boom(symbol):
-        raise RuntimeError("429 Too Many Requests")
+        # Non-rate-limit so the price fallback cannot rescue the all-fail case.
+        raise RuntimeError("upstream 500")
 
     import app.intelligence.reports as R
-    original = R.fetch_price_from_coingecko
-    R.fetch_price_from_coingecko = boom
+    original = R.fetch_price_with_fallback
+    R.fetch_price_with_fallback = boom
     try:
         out = asyncio.run(R.generate_market_report_endpoint("daily", ["btc", "eth"], "json"))
     finally:
-        R.fetch_price_from_coingecko = original
+        R.fetch_price_with_fallback = original
     assert out["success"] is False
     assert "report" not in out
     assert out["metadata"]["data_quality"] == "unavailable"
@@ -389,7 +391,7 @@ def test_report_reuses_warmed_history_for_risk(monkeypatch):
                 "change_24h": -1.0, "volume_24h": 1e10,
                 "timestamp": "2026-12-14T00:00:00+00:00"}
 
-    monkeypatch.setattr(R, "fetch_price_from_coingecko", fake_price)
+    monkeypatch.setattr(R, "fetch_price_with_fallback", fake_price)
 
     async def fake_vol(symbol, window_minutes=60, z_threshold=2.0):
         return {"success": True, "data": {"alert_level": "NORMAL", "data_points": 50}}
@@ -414,6 +416,65 @@ def test_report_reuses_warmed_history_for_risk(monkeypatch):
     warm = [c for c in history_calls if c[1] == 7]
     assert len(warm) == 2, f"expected one 7d warm-up per symbol, got {warm}"
     assert out["metadata"]["data_complete"] is True
+
+
+def test_price_fallback_uses_coinbase_when_coingecko_rate_limited(monkeypatch):
+    """Rate limit falls back to a real spot price; unknown fields stay None."""
+    import asyncio
+
+    import app.intelligence.price_feed as pf
+
+    calls = []
+
+    class CoinGecko429(Exception):
+        pass
+
+    async def coingecko_429(symbol):
+        calls.append(("coingecko", symbol))
+        raise RuntimeError("429 Too Many Requests")
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {"price": "1455.26"}
+
+    async def coinbase_get(self, url, *args, **kwargs):
+        calls.append(("coinbase", url))
+        return FakeResponse()
+
+    monkeypatch.setattr(pf, "fetch_price_from_coingecko", coingecko_429)
+    monkeypatch.setattr(pf.httpx.AsyncClient, "get", coinbase_get, raising=False)
+    monkeypatch.setattr(pf, "_RETRY_DELAY_S", 0)
+
+    price = asyncio.run(pf.fetch_price_with_fallback("eth"))
+    assert price["price_usd"] == 1455.26
+    assert price["price_source"] == "coinbase_spot"
+    assert price["change_24h"] is None
+    assert price["volume_24h"] is None
+    assert ("coinbase", "https://api.exchange.coinbase.com/products/ETH-USD/ticker") in calls
+
+
+def test_summary_renders_unknown_change_as_na_not_zero():
+    """A fallback price with no 24h change must not print a flat 0.00%."""
+    from app.intelligence.reports import generate_executive_summary
+
+    bundle = {
+        "eth": {
+            "price": {"data": {"price_usd": 1455.26, "change_24h": None,
+                               "volume_24h": None, "price_source": "coinbase_spot"}},
+            "volatility": {"data": {"alert_level": "NORMAL"}},
+            "sentiment": {"data": {"overall": {"sentiment": "neutral", "total_posts_analyzed": 3},
+                                   "sentiment_quality": "symbol_level"},
+                          "sentiment_quality": "symbol_level"},
+            "risk": {"data": {"individual": {"eth": {"risk_level": "LOW"}}}},
+        }
+    }
+    summary = generate_executive_summary(bundle, "daily")
+    signal = next(k for k in summary["key_signals"] if k.startswith("ETH @"))
+    assert "change=n/a" in signal
+    assert "vol=n/a" in signal
+    assert "0.00%" not in signal
 
 
 def test_price_feed_uses_short_ttl_cache(monkeypatch):
