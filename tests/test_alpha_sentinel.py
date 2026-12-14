@@ -479,6 +479,51 @@ def test_summary_renders_unknown_change_as_na_not_zero():
     assert "0.00%" not in signal
 
 
+def test_history_falls_back_to_range_endpoint(monkeypatch):
+    """A 429 on /market_chart falls back to /market_chart/range, resampled daily."""
+    import asyncio
+
+    import app.intelligence.price_feed as pf
+
+    calls = []
+
+    class FakeResponse:
+        def __init__(self, payload, status=200):
+            self._payload = payload
+            self.status_code = status
+
+        def json(self):
+            return self._payload
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise RuntimeError(f"HTTP {self.status_code}")
+
+    async def fake_get(self, url, *args, **kwargs):
+        calls.append(str(url))
+        if "market_chart/range" in str(url):
+            return FakeResponse({"prices": [
+                [1797152100000, 47000.0],
+                [1797238500000, 47010.0],
+                [1797324900000, 47020.0],
+            ]})
+        return FakeResponse({"prices": []}, 429)
+
+    monkeypatch.setattr("httpx.AsyncClient.get", fake_get)
+    monkeypatch.setattr(pf, "_RETRY_DELAY_S", 0)
+
+    history = asyncio.run(pf.get_price_history("btc", days=3))
+    assert len(history) == 3, history
+    assert all("timestamp" in point and "price" in point for point in history)
+    assert any("market_chart/range" in call for call in calls)
+
+    # Cached: a second read costs no extra upstream call.
+    calls.clear()
+    again = asyncio.run(pf.get_price_history("btc", days=3))
+    assert again == history
+    assert calls == []
+
+
 def test_price_feed_uses_short_ttl_cache(monkeypatch):
     """Second read within the TTL is served without another upstream call."""
     import asyncio

@@ -183,6 +183,32 @@ async def fetch_price_with_fallback(symbol: str) -> dict:
         return fallback
 
 
+async def _history_via_range(coin_id: str, days: int, currency: str) -> list | None:
+    """Fetch history via /market_chart/range and resample to daily points."""
+    now = int(datetime.now(UTC).timestamp())
+    start = now - days * 86400
+    url = f"{settings.coingecko_base_url}/coins/{coin_id}/market_chart/range"
+    params = {"vs_currency": currency, "from": start, "to": now}
+    try:
+        async with httpx.AsyncClient(timeout=settings.x402_http_timeout) as client:
+            response = await _get_with_retry(client, url, params=params)
+            response.raise_for_status()
+            payload = response.json()
+    except Exception:
+        return None
+    points = payload.get("prices") or []
+    if not points:
+        return None
+    # One point per day, oldest first.
+    by_day: dict[int, float] = {}
+    for ts_ms, price in points:
+        if price is None:
+            continue
+        day = int(ts_ms) // 86400000
+        by_day[day] = float(price)
+    return [{"timestamp": ts * 1000, "price": price} for ts, price in sorted(by_day.items())]
+
+
 async def fetch_price_from_coingecko(symbol: str) -> dict:
     """Fetch real-time price from CoinGecko API.
     
@@ -263,22 +289,33 @@ async def get_price_history(
         headers["x-cg-demo-api-key"] = settings.coingecko_api_key
     
     async with httpx.AsyncClient(timeout=settings.x402_http_timeout) as client:
-        response = await _get_with_retry(client, url, params=params, headers=headers)
-        response.raise_for_status()
-        
-        data = response.json()
-        prices = data.get("prices", [])
-        
-        # Convert to structured format
-        result = [
-            {
-                "timestamp": ts,
-                "price": price,
-            }
-            for ts, price in prices
-        ]
-        _cache_put(_history_cache, cache_key, result, _HISTORY_CACHE_TTL_S)
-        return result
+        try:
+            response = await _get_with_retry(client, url, params=params, headers=headers)
+            response.raise_for_status()
+
+            data = response.json()
+            prices = data.get("prices", [])
+
+            # Convert to structured format
+            result = [
+                {
+                    "timestamp": ts,
+                    "price": price,
+                }
+                for ts, price in prices
+            ]
+            _cache_put(_history_cache, cache_key, result, _HISTORY_CACHE_TTL_S)
+            return result
+        except Exception:
+            # Some gateways rate-limit /market_chart specifically. For short
+            # windows fall back to /market_chart/range and resample daily so
+            # the caller still gets usable OHLCV-shaped data.
+            if days <= 7:
+                ranged = await _history_via_range(coin_id, days, currency)
+                if ranged is not None:
+                    _cache_put(_history_cache, cache_key, ranged, _HISTORY_CACHE_TTL_S)
+                    return ranged
+            raise
 
 
 async def fetch_price_from_coinbase(symbol: str) -> dict:
