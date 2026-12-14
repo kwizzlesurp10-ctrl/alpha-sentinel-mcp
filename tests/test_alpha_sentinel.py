@@ -333,6 +333,69 @@ def test_report_aborts_when_no_symbol_resolves():
     assert "failed_symbols" in out
 
 
+def test_price_feed_retries_one_transient_429(monkeypatch):
+    """A single 429 is retried; the read succeeds instead of failing the tool."""
+    import app.intelligence.price_feed as pf
+
+    calls = []
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {"bitcoin": {"usd": 47000, "usd_24h_change": -1.0, "usd_24h_vol": 1e10}}
+
+        def raise_for_status(self):
+            return None
+
+    async def flaky_get(self, url, *args, **kwargs):
+        calls.append(url)
+        if len(calls) == 1:
+            resp = FakeResponse()
+            resp.status_code = 429
+            return resp
+        return FakeResponse()
+
+    monkeypatch.setattr("httpx.AsyncClient.get", flaky_get)
+    monkeypatch.setattr(pf, "_RETRY_DELAY_S", 0)
+
+    import asyncio
+
+    price = asyncio.run(pf.fetch_price_from_coingecko("btc"))
+    assert price["price_usd"] == 47000
+    assert len(calls) == 2, "expected exactly one retry"
+
+
+def test_price_feed_gives_up_after_bounded_retries(monkeypatch):
+    """A persistently 429ing endpoint fails rather than looping forever."""
+    import asyncio
+
+    import app.intelligence.price_feed as pf
+
+    calls = []
+
+    class FakeResponse:
+        status_code = 429
+
+        def json(self):
+            return {}
+
+        def raise_for_status(self):
+            return None
+
+    async def always_429(self, url, *args, **kwargs):
+        calls.append(url)
+        return FakeResponse()
+
+    monkeypatch.setattr("httpx.AsyncClient.get", always_429)
+    monkeypatch.setattr(pf, "_RETRY_DELAY_S", 0)
+
+    with pytest.raises(Exception):
+        asyncio.run(pf.fetch_price_from_coingecko("btc"))
+    assert len(calls) == pf._MAX_ATTEMPTS, "must stop after bounded attempts"
+    assert pf._MAX_ATTEMPTS == 2, "one retry, not an unbounded loop"
+
+
 def test_sentiment_proxy_is_labelled_as_macro_not_social():
     """The Fear & Greed proxy must be identifiable as a macro proxy."""
     from app.intelligence.sentiment import _symbol_sentiment_from_fng

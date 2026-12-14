@@ -1,5 +1,6 @@
 """Price feed module - CoinGecko API integration."""
 
+import asyncio
 import logging
 from datetime import UTC, datetime
 
@@ -8,6 +9,55 @@ import httpx
 from app.config import settings
 
 logger = logging.getLogger(__name__)
+
+# CoinGecko free tier rate-limits per IP; one bounded retry turns most
+# transient 429/502/503 into a successful read instead of a failed report.
+_RETRY_STATUSES = {429, 502, 503}
+_RETRY_DELAY_S = 1.0
+_MAX_ATTEMPTS = 2
+
+
+def _should_retry(response: "httpx.Response") -> bool:
+    return response.status_code in _RETRY_STATUSES
+
+
+async def _get_once(
+    client: "httpx.AsyncClient",
+    url: str,
+    params: dict | None = None,
+    headers: dict | None = None,
+) -> "httpx.Response":
+    return await client.get(url, params=params, headers=headers)
+
+
+async def _get_with_retry(
+    client: "httpx.AsyncClient",
+    url: str,
+    params: dict | None = None,
+    headers: dict | None = None,
+) -> "httpx.Response":
+    """GET with one bounded retry on rate-limit/blip statuses.
+
+    CoinGecko's free tier 429s per IP, and the report needs several calls per
+    symbol; a single retry converts most transient failures into data instead
+    of an all-UNAVAILABLE report. Non-retryable statuses return immediately.
+    """
+    for attempt in range(1, _MAX_ATTEMPTS + 1):
+        response = await _get_once(client, url, params=params, headers=headers)
+        if not _should_retry(response):
+            return response
+        if attempt >= _MAX_ATTEMPTS:
+            logger.warning(
+                "CoinGecko %s on %s persisted after %d attempt(s)",
+                response.status_code, url, attempt,
+            )
+            return response
+        logger.warning(
+            "CoinGecko %s on %s (attempt %d/%d); retrying",
+            response.status_code, url, attempt, _MAX_ATTEMPTS,
+        )
+        await asyncio.sleep(_RETRY_DELAY_S * attempt)
+    return response
 
 
 SYMBOL_MAP = {
@@ -64,7 +114,7 @@ async def fetch_price_from_coingecko(symbol: str) -> dict:
         headers["x-cg-demo-api-key"] = settings.coingecko_api_key
     
     async with httpx.AsyncClient(timeout=settings.x402_http_timeout) as client:
-        response = await client.get(url, params=params, headers=headers)
+        response = await _get_with_retry(client, url, params=params, headers=headers)
         response.raise_for_status()
         
         data = response.json()
@@ -109,7 +159,7 @@ async def get_price_history(
         headers["x-cg-demo-api-key"] = settings.coingecko_api_key
     
     async with httpx.AsyncClient(timeout=settings.x402_http_timeout) as client:
-        response = await client.get(url, params=params, headers=headers)
+        response = await _get_with_retry(client, url, params=params, headers=headers)
         response.raise_for_status()
         
         data = response.json()
