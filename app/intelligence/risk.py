@@ -258,12 +258,26 @@ async def calculate_risk_score_endpoint(
             portfolio_risk = calculate_risk_factors(avg_score)
         else:
             portfolio_risk = None
-        
+
+        # Top-level data window summary so consumers do not have to walk
+        # per-symbol blocks to learn which history window and correlation
+        # source were actually used. Missing/None falls back to the default
+        # window when a symbol produced no assessment.
+        windows = [r.get("window_days") for r in risk_assessments.values()]
+        window_days = next((w for w in windows if w is not None), None)
+        correlation_sources = [r.get("correlation_source") for r in risk_assessments.values()]
+        correlation_sources = [c for c in correlation_sources if c is not None]
+        correlation_source = correlation_sources[0] if len(set(correlation_sources)) == 1 else (
+            "mixed" if correlation_sources else None
+        )
+
         return {
             "success": True,
             "data": {
                 "individual": risk_assessments,
                 "portfolio": portfolio_risk,
+                "window_days": window_days,
+                "correlation_source": correlation_source,
             },
             "symbols": symbols,
             "factors_analyzed": include_factors,

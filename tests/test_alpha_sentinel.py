@@ -289,7 +289,11 @@ def test_risk_falls_back_to_shorter_history_when_7d_is_limited(monkeypatch):
     """A 429 on days=7 degrades to days=1 instead of failing the risk call."""
     import asyncio
 
-    import app.intelligence.price_feed as pf
+    import app.intelligence.risk as R
+
+    """A 429 on days=7 degrades to days=1 instead of failing the risk call."""
+    import asyncio
+
     import app.intelligence.risk as R
 
     calls = []
@@ -300,8 +304,10 @@ def test_risk_falls_back_to_shorter_history_when_7d_is_limited(monkeypatch):
             raise RuntimeError("429 Too Many Requests")
         return [{"timestamp": 1797152100000 + i * 60000, "price": 47000.0 - i} for i in range(60)]
 
-    # risk.py imports these inside the function, so patch the modules it
-    # resolves from rather than the risk namespace.
+    # risk.py imports get_price_history inside the function, so patch the
+    # module it resolves from rather than the risk namespace.
+    import app.intelligence.price_feed as pf
+
     monkeypatch.setattr(pf, "get_price_history", fake_history)
 
     async def fake_price(symbol):
@@ -418,6 +424,104 @@ def test_report_reuses_warmed_history_for_risk(monkeypatch):
     # Neither component should trigger a separate history fetch.
     assert len(history_calls) == 2, f"expected exactly 2 history calls total, got {history_calls}"
     assert out["metadata"]["data_complete"] is True
+
+
+def test_report_exposes_risk_window_summary_top_level(monkeypatch):
+    """window_days/correlation_source must be readable without unwrapping symbols."""
+    import asyncio
+
+    import app.intelligence.reports as R
+
+    async def fake_price(symbol):
+        return {"symbol": symbol, "coingecko_id": "x", "price_usd": 47000.0,
+                "change_24h": -1.0, "volume_24h": 1e10,
+                "timestamp": "2026-12-14T00:00:00+00:00"}
+
+    monkeypatch.setattr(R, "fetch_price_with_fallback", fake_price)
+
+    async def fake_hist(symbol, days=1, currency="usd"):
+        return [{"timestamp": 1797152100000 + i * 60000, "price": 47000.0 - i} for i in range(60)]
+
+    import app.intelligence.price_feed as pf
+    monkeypatch.setattr(pf, "get_price_history", fake_hist)
+
+    async def fake_vol(symbol, window_minutes=60, z_threshold=2.0, history=None):
+        return {"success": True, "data": {"alert_level": "NORMAL"}}
+
+    monkeypatch.setattr(R, "analyze_volatility_endpoint", fake_vol)
+
+    async def fake_risk(symbols, include_factors=None):
+        return {"success": True,
+                "data": {"individual": {s: {"risk_level": "LOW",
+                                           "window_days": 7,
+                                           "correlation_source": "btc_7d"}
+                                        for s in symbols}}}
+
+    monkeypatch.setattr(R, "calculate_risk_score_endpoint", fake_risk)
+
+    async def fake_sent(symbols, sources=None, window_minutes=60):
+        return {"success": True,
+                "data": {"overall": {"sentiment": "neutral", "total_posts_analyzed": 3}},
+                "sentiment_quality": "symbol_level", "components_failed": []}
+
+    monkeypatch.setattr(R, "aggregate_sentiment_endpoint", fake_sent)
+
+    out = asyncio.run(R.generate_market_report_endpoint("daily", ["btc", "eth"], "json"))
+    md = out["metadata"]
+    assert md["risk_window_days"] == 7
+    assert md["risk_correlation_source"] == "btc_7d"
+    # Per-symbol copies also present, same values.
+    for s in ("btc", "eth"):
+        assert out["report"]["intelligence_by_coin"][s]["risk_window_days"] == 7
+        assert out["report"]["intelligence_by_coin"][s]["risk_correlation_source"] == "btc_7d"
+
+
+def test_report_marks_mixed_windows_when_symbols_differ(monkeypatch):
+    """Disagreeing windows report "mixed" instead of silently picking one."""
+    import asyncio
+
+    import app.intelligence.reports as R
+
+    async def fake_price(symbol):
+        return {"symbol": symbol, "coingecko_id": "x", "price_usd": 47000.0,
+                "change_24h": -1.0, "volume_24h": 1e10,
+                "timestamp": "2026-12-14T00:00:00+00:00"}
+
+    monkeypatch.setattr(R, "fetch_price_with_fallback", fake_price)
+
+    async def fake_hist(symbol, days=1, currency="usd"):
+        return [{"timestamp": 1797152100000 + i * 60000, "price": 47000.0 - i} for i in range(60)]
+
+    import app.intelligence.price_feed as pf
+    monkeypatch.setattr(pf, "get_price_history", fake_hist)
+
+    async def fake_vol(symbol, window_minutes=60, z_threshold=2.0, history=None):
+        return {"success": True, "data": {"alert_level": "NORMAL"}}
+
+    monkeypatch.setattr(R, "analyze_volatility_endpoint", fake_vol)
+
+    async def fake_risk(symbols, include_factors=None):
+        # BTC on 7d, ETH on 1d: the summary must say "mixed".
+        window = 7 if symbols[0] == "btc" else 1
+        return {"success": True,
+                "data": {"individual": {s: {"risk_level": "LOW",
+                                           "window_days": window,
+                                           "correlation_source": "btc_7d"}
+                                        for s in symbols}}}
+
+    monkeypatch.setattr(R, "calculate_risk_score_endpoint", fake_risk)
+
+    async def fake_sent(symbols, sources=None, window_minutes=60):
+        return {"success": True,
+                "data": {"overall": {"sentiment": "neutral", "total_posts_analyzed": 3}},
+                "sentiment_quality": "symbol_level", "components_failed": []}
+
+    monkeypatch.setattr(R, "aggregate_sentiment_endpoint", fake_sent)
+
+    out = asyncio.run(R.generate_market_report_endpoint("daily", ["btc", "eth"], "json"))
+    assert out["metadata"]["risk_window_days"] == "mixed"
+    assert out["report"]["intelligence_by_coin"]["btc"]["risk_window_days"] == 7
+    assert out["report"]["intelligence_by_coin"]["eth"]["risk_window_days"] == 1
 
 
 def test_price_fallback_uses_coinbase_when_coingecko_rate_limited(monkeypatch):

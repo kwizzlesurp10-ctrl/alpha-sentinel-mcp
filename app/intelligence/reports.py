@@ -16,6 +16,28 @@ from app.intelligence.volatility import analyze_volatility_endpoint
 logger = logging.getLogger(__name__)
 
 
+def _report_risk_summary(intelligence_bundle, symbols) -> dict:
+    """Summarise the risk history window / correlation source across symbols.
+
+    All symbols agreeing on a window or source yields that value; disagreement
+    yields "mixed"; no data yields None. Kept separate from the per-symbol
+    bundle so the summary has exactly one definition.
+    """
+    windows = [
+        intelligence_bundle.get(s, {}).get("risk_window_days")
+        for s in symbols
+        if intelligence_bundle.get(s, {}).get("risk_window_days") is not None
+    ]
+    sources = [
+        intelligence_bundle.get(s, {}).get("risk_correlation_source")
+        for s in symbols
+        if intelligence_bundle.get(s, {}).get("risk_correlation_source")
+    ]
+    window = windows[0] if len(set(windows)) == 1 else ("mixed" if windows else None)
+    source = sources[0] if len(set(sources)) == 1 else ("mixed" if sources else None)
+    return {"window_days": window, "correlation_source": source}
+
+
 async def generate_market_report_endpoint(
     report_type: str = "daily",
     symbols: list[str] | None = None,
@@ -142,11 +164,29 @@ async def generate_market_report_endpoint(
                 failed_symbols.append(symbol)
         # The loop appends per component; de-duplicate before returning.
 
+            # calculate_risk_score_endpoint returns
+            # {"success": True, "data": {"individual": {...}, "portfolio": ...}},
+            # so window_days / correlation_source are inside data.individual,
+            # NOT directly under data. The report must unwrap the right level
+            # or the summary silently comes back all-None.
+            # {"success": True, "data": {"individual": {...}, "portfolio": ...}}
+            risk_payload = (
+                risk_data.get("data", {}) if isinstance(risk_data, dict) else {}
+            )
+
             intelligence_bundle[symbol] = {
                 "price": price_data,
                 "volatility": vol_data,
                 "sentiment": sent_data,
                 "risk": risk_data,
+                # Per-symbol window fields surfaced next to the risk object so a
+                # consumer reading the report never has to unwrap risk.data.individual.
+                "risk_window_days": (
+                    (risk_payload.get("individual") or {}).get(symbol, {}).get("window_days")
+                ),
+                "risk_correlation_source": (
+                    (risk_payload.get("individual") or {}).get(symbol, {}).get("correlation_source")
+                ),
                 "components_ok": [c for c in ("price", "volatility", "sentiment", "risk") if c not in component_errors],
                 "components_failed": component_errors,
             }
@@ -200,6 +240,10 @@ async def generate_market_report_endpoint(
                 "recommendations": generate_recommendations(intelligence_bundle),
             },
             "metadata": {
+                # Top-level history window + correlation source, so consumers
+                # do not have to unwrap risk.data.individual.<symbol>.
+                "risk_window_days": _report_risk_summary(intelligence_bundle, symbols)["window_days"],
+                "risk_correlation_source": _report_risk_summary(intelligence_bundle, symbols)["correlation_source"],
                 "total_symbols_analyzed": len(symbols),
                 "symbols_analyzed": sum(1 for s in symbols if _symbol_complete(intelligence_bundle.get(s, {}))),
                 "failed_symbols": failed_symbols,
