@@ -319,6 +319,10 @@ def test_risk_falls_back_to_shorter_history_when_7d_is_limited(monkeypatch):
 
     out = asyncio.run(R.calculate_risk_score_endpoint(["eth"]))
     assert out["success"] is True
+    # Top-level summary matches the per-symbol values.
+    assert out["window_days"] == 1
+    # Correlation describes the BTC series, which stayed on the 7d window.
+    assert out["correlation_source"] == "btc_7d"
     assert calls[0] == ("eth", 7)
     assert ("eth", 1) in calls
     assert out["data"]["individual"]["eth"]["window_days"] == 1

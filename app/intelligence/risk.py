@@ -265,8 +265,12 @@ async def calculate_risk_score_endpoint(
         # window when a symbol produced no assessment.
         windows = [r.get("window_days") for r in risk_assessments.values()]
         window_days = next((w for w in windows if w is not None), None)
-        correlation_sources = [r.get("correlation_source") for r in risk_assessments.values()]
-        correlation_sources = [c for c in correlation_sources if c is not None]
+        # The correlation source describes the BTC series, not the symbol's
+        # own window; report it as-is and let window_days carry the fallback.
+        correlation_sources = [
+            r.get("correlation_source") for r in risk_assessments.values()
+            if r.get("correlation_source")
+        ]
         correlation_source = correlation_sources[0] if len(set(correlation_sources)) == 1 else (
             "mixed" if correlation_sources else None
         )
@@ -280,6 +284,10 @@ async def calculate_risk_score_endpoint(
                 "correlation_source": correlation_source,
             },
             "symbols": symbols,
+            # Same window/source summary at the top level of the response,
+            # not only inside data. consumers should not need to unwrap.
+            "window_days": window_days,
+            "correlation_source": correlation_source,
             "factors_analyzed": include_factors,
             "cost_usd": settings.risk_assessment_price_usd * len(symbols),
             "timestamp": datetime.now(UTC).isoformat(),
