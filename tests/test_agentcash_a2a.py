@@ -55,9 +55,15 @@ async def test_paid_catalog_lists_paid_tools_with_price_and_network(client):
     for item in tools:
         assert item["url"]
         assert item["method"]
-        assert item.get("network")
-        price = item.get("price_usdc", item.get("price"))
-        assert price not in (None, "", "free")
+        if item.get("tier") == "free":
+            # Free tool: reachable URL, no settlement network or charge.
+            assert item["price_usdc"] == 0
+            assert item["amount"] == "0"
+            assert item["network"] is None
+        else:
+            assert item.get("network")
+            price = item.get("price_usdc", item.get("price"))
+            assert price not in (None, "", "free")
         assert "http" in str(item["url"]).lower() or item["url"].startswith("/")
 
 
@@ -72,8 +78,12 @@ async def test_well_known_x402_catalog(client):
     for item in details:
         assert item["url"]
         assert item["method"]
-        assert item["network"]
-        assert item.get("price") or item.get("price_usdc")
+        if item.get("tier") == "free":
+            assert item["price_usdc"] == 0
+            assert item["network"] is None
+        else:
+            assert item["network"]
+            assert item.get("price") or item.get("price_usdc")
 
 
 @pytest.mark.asyncio

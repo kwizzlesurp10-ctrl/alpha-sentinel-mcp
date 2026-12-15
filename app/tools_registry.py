@@ -379,6 +379,8 @@ TOOL_HTTP_PATHS = {
     "aggregate_sentiment": "/tools/aggregate_sentiment",
     "calculate_risk_score": "/tools/calculate_risk_score",
     "generate_market_report": "/tools/generate_market_report",
+    # Free tool: routed like the paid ones but never gated (not in PAID_TOOLS).
+    "payment_option_usage": "/tools/payment_option_usage",
     **STOCKSMAXXING_TOOL_HTTP_PATHS,
 }
 

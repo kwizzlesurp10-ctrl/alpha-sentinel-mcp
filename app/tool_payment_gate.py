@@ -207,6 +207,15 @@ async def handle_paid_tool_request(
     if tool_name not in PAID_TOOLS:
         return None
 
+    # Reject malformed arguments before issuing a payment challenge. Otherwise
+    # an agent pays to learn its payload was wrong, and every free preview of
+    # the same mistake works — so the 402 teaches nothing.
+    from app.mcp_http import _json_args_from_request, validate_tool_arguments
+
+    error = validate_tool_arguments(tool_name, _json_args_from_request(request))
+    if error is not None:
+        return JSONResponse(status_code=400, content={"error": "invalid_arguments", "detail": error})
+
     if is_vercel_production():
         ready, reason = _seller_ready_for_settlement()
         if not ready:

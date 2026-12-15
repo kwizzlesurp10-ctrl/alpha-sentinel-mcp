@@ -358,6 +358,115 @@ def test_partial_report_is_delivered_and_flagged():
     assert not any("@$0.00" in k for k in out["report"]["executive_summary"]["key_signals"])
 
 
+def test_free_tool_has_sample_route():
+    """The one free tool must be previewable like every other tool."""
+
+    # Sample inputs must cover every free tool, or its /sample route 404s.
+    from app.application import SAMPLE_INPUTS
+    from app.tools_registry import FREE_TOOLS
+
+    missing = [t for t in FREE_TOOLS if t not in SAMPLE_INPUTS]
+    assert missing == [], f"free tools without sample inputs: {missing}"
+
+
+def test_invalid_args_rejected_before_payment_gate():
+    """Malformed arguments must be a client error, not a chargeable 402."""
+    import asyncio
+
+    from app.mcp_http import handle_jsonrpc
+
+    async def call(name, args):
+        return await handle_jsonrpc({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                    "params": {"name": name, "arguments": args}})
+
+    bad_cases = [
+        ("fetch_price", {"symbol": 123}, "not of type"),
+        ("fetch_price", {}, "required property"),
+        ("fetch_price", {"symbols": "btc"}, "required property"),
+        ("analyze_volatility", {"symbol": "btc", "window_minutes": 99999}, "maximum"),
+        ("analyze_volatility", {"symbol": "btc", "z_threshold": 0.0}, "minimum"),
+        ("tokenized_stock_lookup", {}, "required property"),
+    ]
+    for name, args, needle in bad_cases:
+        res = asyncio.run(call(name, args))
+        result = res.get("result") or {}
+        assert result.get("isError") is True, f"{name} {args} should fail validation"
+        text = result["content"][0]["text"]
+        assert "Invalid arguments" in text, f"{name} {args}: {text[:120]}"
+        assert needle in text, f"{name} {args}: expected {needle!r} in {text[:120]}"
+        # Crucially: this must NOT be a payment challenge.
+        assert "x402Version" not in text, f"{name} {args} got a 402 challenge"
+        assert "Payment required" not in text
+
+    # A valid but unpaid call still returns the 402 challenge.
+    ok = asyncio.run(call("fetch_price", {"symbol": "btc"}))
+    ok_text = ok["result"]["content"][0]["text"]
+    assert "x402Version" in ok_text and "Payment required" in ok_text
+
+
+def test_initialize_rejects_unsupported_protocol_version():
+    """A version we do not implement is an error, not an echo."""
+    import asyncio
+
+    from app.mcp_http import handle_jsonrpc
+
+    resp = asyncio.run(handle_jsonrpc({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {"protocolVersion": "1999-01-01", "capabilities": {},
+                   "clientInfo": {"name": "x", "version": "0"}},
+    }))
+    assert resp["error"]["code"] == -32602
+    assert "Unsupported protocol version" in resp["error"]["message"]
+
+
+def test_initialize_echoes_served_version_when_supported():
+    import asyncio
+
+    from app.mcp_http import handle_jsonrpc, PROTOCOL_VERSION
+
+    resp = asyncio.run(handle_jsonrpc({
+        "jsonrpc": "2.0", "id": 2, "method": "initialize",
+        "params": {"protocolVersion": PROTOCOL_VERSION, "capabilities": {},
+                   "clientInfo": {"name": "x", "version": "0"}},
+    }))
+    assert "error" not in resp
+    assert resp["result"]["protocolVersion"] == PROTOCOL_VERSION
+
+
+@pytest.mark.asyncio
+async def test_free_tool_http_route_is_not_gated(client):
+    """The free tool must answer over HTTP without a payment challenge."""
+    r = await client.get("/tools/payment_option_usage")
+    assert r.status_code == 200, r.text[:300]
+    body = r.json()
+    assert body.get("success") is True
+    assert "usage" in body
+
+
+def test_paid_catalog_includes_free_tools_with_zero_price(client):
+    """Catalog and /stats must agree on what is free."""
+    import asyncio
+
+    from app.payments import paid_catalog
+    from app.tools_registry import FREE_TOOLS, PAID_TOOLS
+
+    catalog = paid_catalog()
+    names = {item["name"]: item for item in catalog}
+    assert set(PAID_TOOLS) <= set(names)
+    for free in FREE_TOOLS:
+        assert free in names, f"free tool {free} missing from catalog"
+        assert names[free]["price_usdc"] == 0
+        assert names[free]["amount"] == "0"
+        assert names[free]["network"] is None
+        assert names[free]["tier"] == "free"
+    # Paid entries keep a network and a nonzero amount.
+    for paid in PAID_TOOLS:
+        assert names[paid]["network"] is not None
+        assert float(names[paid]["amount"]) > 0
+
+
 def test_report_aborts_when_no_symbol_resolves():
     """If nothing resolves, return an error rather than an all-UNAVAILABLE report."""
     import asyncio

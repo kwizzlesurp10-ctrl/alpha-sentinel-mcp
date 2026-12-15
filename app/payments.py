@@ -50,14 +50,24 @@ def tool_resource_url(tool_name: str, base: str | None = None) -> str:
     return f"{(base or public_base_url())}{path}"
 
 
-def paid_catalog(base_url: str | None = None, network: str | None = None) -> list[dict[str, Any]]:
-    """Every paid intelligence tool with URL, method, USDC price, and network."""
+def paid_catalog(base_url: str | None = None, network: str | None = None,
+                 *, include_free: bool = True) -> list[dict[str, Any]]:
+    """Every catalogued tool (paid by default) with URL, method, USDC price, network.
+
+    Free tools are included with price_usdc 0 / amount "0" when include_free is
+    True so a single catalog describes the whole surface. Historically this
+    returned paid-only, which left /catalog and /.well-known/paid-catalog
+    disagreeing with /stats free_tools and with llms.txt (which lists free too).
+    """
     base = (base_url or public_base_url()).rstrip("/")
     net = network or settlement_network()
     catalog: list[dict[str, Any]] = []
     for spec in TOOL_SPECS:
         name = spec["name"]
-        if name not in PAID_TOOLS:
+        is_free = bool(spec["tier_access"].get("free"))
+        if not include_free and not is_free:
+            continue
+        if not include_free and name not in PAID_TOOLS:
             continue
         price_usd = tool_price_usd(name)
         catalog.append(
@@ -65,10 +75,11 @@ def paid_catalog(base_url: str | None = None, network: str | None = None) -> lis
                 "name": name,
                 "url": tool_resource_url(name, base),
                 "method": "POST",
-                "price": TOOL_PRICES.get(name, "$0.01"),
-                "price_usdc": price_usd,
-                "amount": usdc_atomic(price_usd),
-                "network": net,
+                "price": "free" if is_free else TOOL_PRICES.get(name, "$0.01"),
+                "price_usdc": 0.0 if is_free else price_usd,
+                "amount": "0" if is_free else usdc_atomic(price_usd),
+                "network": None if is_free else net,
+                "tier": "free" if is_free else "paid",
                 "description": spec["description"].strip().split("\n", 1)[0].strip(),
             }
         )

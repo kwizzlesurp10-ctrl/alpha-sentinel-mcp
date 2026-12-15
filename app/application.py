@@ -457,6 +457,10 @@ SAMPLE_INPUTS: dict[str, dict] = {
         "current_weights": {"CRCLc": 0.6, "RKTc": 0.4},
         "objective": "balanced",
     },
+    # Free tool: no payment gate, and it had no preview entry so its
+    # /sample route 404'd while every other tool did. Uses the same shape
+    # as the underlying implementation (empty args -> aggregate rail usage).
+    "payment_option_usage": {},
 }
 
 
@@ -546,6 +550,17 @@ async def mcp_http_info():
         "toolsCount": len(tools),
         "tools": tools,
     }
+
+
+@api.get("/tools/payment_option_usage")
+@api.post("/tools/payment_option_usage")
+async def http_payment_option_usage(request: Request):
+    """Free, read-only: how often buyers paid with each advertised USDC rail."""
+    from app.payment_option_usage import get_usage_report
+    from app.payment_options import catalog_for_docs
+
+    report = await get_usage_report()
+    return {"success": True, "usage": report, "catalog": catalog_for_docs()}
 
 
 @api.get("/tools/fetch_price")
