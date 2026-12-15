@@ -64,23 +64,50 @@ def build_proof_of_research_receipt(
         data_sources=data_sources,
         generated_at=ts,
     )
+    # content_hash MUST be sha256(canonical_json(canonical_attestation)). Earlier
+    # builds hashed the receipt envelope before canonical_attestation existed as
+    # a returned field, so buyers got a hash that did not match the attestation
+    # they were given (verify-receipt then recomputed a different hash and the
+    # seal was anchored to bytes nobody had). Compute the hash from the exact
+    # object we return, and expose the digest inputs so callers can re-derive.
     content_hash = sha256_hex(attestation_body)
     brief_id = brief_id_from_hash(content_hash)
     return {
         "receipt_id": str(uuid.uuid4()),
         "brief_id": brief_id,
         "content_hash": content_hash,
+        "hash_algorithm": "sha256",
+        "hash_canonicalization": "json(sort_keys=True,separators=(\",\",\":\")) utf-8",
+        "hash_input_field": "canonical_attestation",
         "canonical_attestation": attestation_body,
         "proof_of_research_version": PROOF_OF_RESEARCH_VERSION,
         "tool_suite_version": TOOL_SUITE_VERSION,
         "seal_hint": (
             "Call tokenized_stock_seal_receipt with content_hash and brief_id to anchor on Base "
-            "(Sepolia by default). Verify via /stocksmaxxing/verify-receipt."
+            "(Sepolia by default). Verify via /stocksmaxxing/verify-receipt with this "
+            "canonical_attestation (recomputes the same digest) or with only "
+            "content_hash for a free onchain lookup."
         ),
         "track_record_hook": "receipt_ready_for_outcome_correlation",
     }
 
 
 def verify_content_hash(attestation_body: dict[str, Any], claimed_hash: str) -> bool:
+    """The ONLY hashing rule: sha256 over canonical JSON of the attestation.
+
+    build_proof_of_research_receipt and verify_research_receipt_endpoint both
+    go through sha256_hex on the attestation body, so a receipt can never mint
+    one hash and verify another.
+    """
     computed = sha256_hex(attestation_body)
     return computed.lower() == claimed_hash.lower()
+
+
+def hash_attestation(attestation_body: dict[str, Any]) -> dict[str, str]:
+    """Return the hash plus its inputs, for clients that want to re-derive."""
+    return {
+        "content_hash": sha256_hex(attestation_body),
+        "hash_algorithm": "sha256",
+        "hash_canonicalization": "json(sort_keys=True,separators=(',',':')) utf-8",
+        "hash_input_field": "canonical_attestation",
+    }

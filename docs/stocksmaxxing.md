@@ -57,6 +57,12 @@ Receipt covers: brief sections, `data_sources`, `generated_at`, `proof_of_resear
 
 `POST /stocksmaxxing/verify-receipt` with `canonical_attestation` + optional `content_hash` → recomputes hash, reads `sealedAt` from `RESEARCH_RECEIPT_REGISTRY_ADDRESS` when set.
 
+`content_hash` is **always** the SHA-256 of `canonical_attestation` (canonical JSON: sorted keys, minimal separators, UTF-8). If you pass a different `content_hash`, the response reports `hash_matches_payload: false` and puts the authoritative value in `content_hash` while echoing yours in `supplied_content_hash` — so a bad hash can't be mistaken for a match.
+
+`GET /stocksmaxxing/verify-receipt?content_hash=0x…` (or POST with only `content_hash`) is a **free hash-only lookup**: it reads `sealedAt` for that hash and returns `onchain_match` without needing the attestation body. `hash_matches_payload` is `null` in that mode because there is nothing to recompute; send `canonical_attestation` too if you also want the payload check.
+
+`canonical_attestation` envelope also carries `hash_algorithm`, `hash_input_field`, and `hash_canonicalization` so callers can re-derive the digest without guessing the serialization.
+
 ### Future track record
 
 `enqueue_receipt_for_track_record()` in `track_record.py` is a no-op hook for correlating sealed briefs with later outcomes.

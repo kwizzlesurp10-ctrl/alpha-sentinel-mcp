@@ -141,6 +141,52 @@ async def test_research_brief_includes_proof_of_research_receipt():
     assert receipt["content_hash"].startswith("0x")
     assert len(receipt["content_hash"]) == 66
     assert receipt["canonical_attestation"]["symbols"] == ["CRCLc"]
+    # content_hash must be sha256 of the attestation actually returned
+    from app.stocksmaxxing.research_receipt import sha256_hex
+
+    assert receipt["content_hash"] == sha256_hex(receipt["canonical_attestation"])
+    assert receipt.get("hash_input_field") == "canonical_attestation"
+
+
+@pytest.mark.asyncio
+async def test_verify_receipt_hash_only_lookup(client):
+    """GET /stocksmaxxing/verify-receipt?content_hash=... must answer free."""
+    r = await client.get(
+        "/stocksmaxxing/verify-receipt",
+        params={"content_hash": "0x" + "ab" * 32},
+    )
+    assert r.status_code == 200, r.text[:300]
+    body = r.json()
+    data = body.get("data") or body
+    assert data.get("success") is True
+    assert data.get("content_hash") == "0x" + "ab" * 32
+    assert data.get("hash_matches_payload") is None  # no payload to recompute
+    assert "verified" in data
+
+
+@pytest.mark.asyncio
+async def test_verify_receipt_flags_mismatch_and_reports_true_hash(client):
+    """A wrong content_hash must not be echoed as the authoritative hash."""
+    from app.stocksmaxxing.research_receipt import build_proof_of_research_receipt
+
+    receipt = build_proof_of_research_receipt(
+        symbols=["CRCLc"],
+        sections=[{"symbol": "CRCLc"}],
+        data_sources=["coinbase"],
+        generated_at="2026-11-10T10:00:00+00:00",
+    )
+    r = await client.post(
+        "/stocksmaxxing/verify-receipt",
+        json={
+            "canonical_attestation": receipt["canonical_attestation"],
+            "content_hash": "0x" + "11" * 32,
+        },
+    )
+    assert r.status_code == 200, r.text[:400]
+    data = r.json().get("data") or r.json()
+    assert data["hash_matches_payload"] is False
+    assert data["content_hash"] == receipt["content_hash"]
+    assert data["supplied_content_hash"] == "0x" + "11" * 32
 
 
 @pytest.mark.asyncio
