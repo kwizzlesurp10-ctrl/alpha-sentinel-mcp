@@ -100,7 +100,8 @@ class CommerceLayer:
         quota.limit += num_credits
         await self._save_quota(quota)
         
-        cost = (num_credits / 100) * self.config.tool_credit_pack_price
+        pack_price = float(self.config.tool_credit_pack_price)
+        cost = (num_credits / 100) * pack_price
         
         await redis_cmd("HINCRBY", self.stats_key, "tool_credits_sold", num_credits)
         # Revenue is a float; use atomic HINCRBYFLOAT (avoids the HGET/HSET read-modify-write that

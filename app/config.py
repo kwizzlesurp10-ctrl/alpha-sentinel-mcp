@@ -68,7 +68,7 @@ class Settings(BaseSettings):
     pro_tier_price: str = "$29.00"
 
     tool_credit_pack_size: int = 100
-    tool_credit_pack_price: str = "$1.00"
+    tool_credit_pack_price: float = 1.00
 
     price_feed_price: str = "$0.005"
     volatility_alerts_price: str = "$0.02"
