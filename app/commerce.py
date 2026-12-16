@@ -78,6 +78,8 @@ class CommerceLayer:
             raise ValueError("Payment verification required for upgrade")
         
         quota = await self.get_quota(agent_id)
+        if quota.tier == "pro":
+            return quota  # idempotent: do not double-count tier transitions
         quota.tier = "pro"
         quota.remaining = self.config.pro_tier_monthly_quota
         quota.limit = self.config.pro_tier_monthly_quota

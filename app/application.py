@@ -829,6 +829,24 @@ async def get_quota(agent_id: str, request: Request):
     }
 
 
+@api.post("/upgrade/{agent_id}")
+async def upgrade_to_pro_route(agent_id: str, request: Request):
+    if not _operator_authorized(request):
+        raise HTTPException(status_code=401, detail="operator token required")
+    quota = await commerce_layer.upgrade_to_pro(agent_id)
+    return {"agent_id": agent_id, "tier": quota.tier, "remaining": quota.remaining, "limit": quota.limit}
+
+
+@api.post("/credits/{agent_id}")
+async def purchase_credits_route(agent_id: str, request: Request, num_credits: int = 100):
+    if not _operator_authorized(request):
+        raise HTTPException(status_code=401, detail="operator token required")
+    if num_credits <= 0 or num_credits > 100000:
+        raise HTTPException(status_code=400, detail="num_credits must be 1..100000")
+    remaining, cost = await commerce_layer.purchase_tool_credits(agent_id, num_credits)
+    return {"agent_id": agent_id, "credits": num_credits, "cost_usd": cost, "remaining": remaining}
+
+
 @api.get("/stats")
 async def get_stats():
     stats = await commerce_layer.get_stats()
