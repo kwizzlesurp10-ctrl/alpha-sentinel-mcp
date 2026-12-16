@@ -22,6 +22,7 @@ from app.agent_surface import (
     well_known_x402,
 )
 from app.commerce import CommerceLayer
+from app.redis_client import command as redis_cmd
 from app.config import settings
 from app.intelligence.price_feed import fetch_price_endpoint
 from app.intelligence.reports import generate_market_report_endpoint
