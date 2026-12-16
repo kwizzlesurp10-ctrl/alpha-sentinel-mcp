@@ -834,7 +834,8 @@ async def get_quota(agent_id: str, request: Request):
 async def upgrade_to_pro_route(agent_id: str, request: Request):
     if not _operator_authorized(request):
         raise HTTPException(status_code=401, detail="operator token required")
-    quota = await commerce_layer.upgrade_to_pro(agent_id)
+    await commerce_layer.upgrade_to_pro(agent_id)
+    quota = await commerce_layer.get_quota(agent_id)
     return {"agent_id": agent_id, "tier": quota.tier, "remaining": quota.remaining, "limit": quota.limit}
 
 
