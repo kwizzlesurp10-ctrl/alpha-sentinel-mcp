@@ -123,8 +123,7 @@ class CommerceLayer:
         await self._save_quota(quota)
         
         await redis_cmd("HINCRBY", self.stats_key, "calls_today", 1)
-        current_rev = float(await redis_cmd("HGET", self.stats_key, "revenue_today_usd") or 0)
-        await redis_cmd("HSET", self.stats_key, "revenue_today_usd", str(current_rev + cost_usd))
+        await redis_cmd("HINCRBYFLOAT", self.stats_key, "revenue_today_usd", repr(cost_usd))
         
         return True
     

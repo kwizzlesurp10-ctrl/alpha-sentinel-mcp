@@ -16,8 +16,10 @@ from app.commerce_payment import (
     resolve_tool_authoritative_header,
     store_tool_challenge,
 )
+from app.commerce import CommerceLayer
 from app.config import settings
 from app.deploy_env import is_vercel_production
+from app.payments import tool_price_usd
 from app.models import BuildSellerRequirementsInput
 from app.payment_idempotency import (
     IdempotencyStoreRequired,
@@ -447,6 +449,23 @@ async def finalize_pending_payment(request: Request, response: JSONResponse) -> 
     request.state.x402_payment_settled = True
     request.state.x402_receipt_header = receipt
     request.state.x402_pending = None
+
+    # Charge the agent's quota / revenue on the successful path (previously dead code:
+    # consume_call had no callers, so paid tools never consumed quota or recorded revenue).
+    try:
+        agent_id = (
+            request.headers.get("X-Agent-Id")
+            or request.headers.get("X-Agent-ID")
+            or "anonymous"
+        )
+        cost_usd = tool_price_usd(tool_name)
+        commerce = CommerceLayer(settings)
+        if not await commerce.consume_call(agent_id, cost_usd):
+            logger.warning("quota exhausted for agent %s on tool %s", agent_id, tool_name)
+    except Exception as exc:  # noqa: BLE001
+        # Never fail the delivered response because accounting failed; log and continue.
+        logger.error("quota/revenue accounting failed for tool=%s agent=%s: %s",
+                     tool_name, locals().get("agent_id", "?"), exc)
 
     if receipt:
         response.headers["PAYMENT-RESPONSE"] = receipt
