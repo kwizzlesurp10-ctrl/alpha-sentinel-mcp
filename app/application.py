@@ -1041,7 +1041,33 @@ async def get_ledger(name: str, request: Request):
             entries = [line.strip() for line in f if line.strip()]
         return {"name": name, "count": len(entries), "entries": entries[-100:]}
     except FileNotFoundError:
-        return {"name": name, "count": 0, "entries": []}
+        # Vercel has no persistent local ledger; fall back to the Redis stats hash so the
+        # operator view reflects live aggregates instead of an empty ledger.
+        try:
+            raw = await redis_cmd("HGETALL", commerce_layer.stats_key)
+            pairs = list(zip(raw[0::2], raw[1::2])) if raw else []
+            stats = {k: v for k, v in pairs}
+            if name == "revenue":
+                return {
+                    "name": name,
+                    "count": int(stats.get("tool_credits_sold", 0) or 0),
+                    "entries": [
+                        {"tool_credits_sold": stats.get("tool_credits_sold"),
+                         "revenue_today_usd": stats.get("revenue_today_usd")}
+                    ],
+                }
+            return {
+                "name": name,
+                "count": int(stats.get("total_agents", 0) or 0),
+                "entries": [
+                    {"total_agents": stats.get("total_agents"),
+                     "free_active": stats.get("free_active"),
+                     "pro_active": stats.get("pro_active"),
+                     "calls_today": stats.get("calls_today")}
+                ],
+            }
+        except Exception as e:  # noqa: BLE001
+            return {"name": name, "count": 0, "entries": [], "error": str(e)}
 
 
 @api.get("/wallet")
