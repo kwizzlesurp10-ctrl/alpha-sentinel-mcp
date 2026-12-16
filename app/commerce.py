@@ -103,10 +103,9 @@ class CommerceLayer:
         cost = (num_credits / 100) * self.config.tool_credit_pack_price
         
         await redis_cmd("HINCRBY", self.stats_key, "tool_credits_sold", num_credits)
-        # Revenue is float, so we use HINCRBYFLOAT if available, or manual read-modify-write
-        # For simplicity with the custom redis_cmd, we'll handle revenue separately or use cents
-        current_rev = float(await redis_cmd("HGET", self.stats_key, "revenue_today_usd") or 0)
-        await redis_cmd("HSET", self.stats_key, "revenue_today_usd", str(current_rev + cost))
+        # Revenue is a float; use atomic HINCRBYFLOAT (avoids the HGET/HSET read-modify-write that
+        # throws on this redis_cmd implementation).
+        await redis_cmd("HINCRBYFLOAT", self.stats_key, "revenue_today_usd", repr(cost))
         
         logger.info(f"Agent {agent_id} purchased {num_credits} credits (${cost})")
         return quota.remaining, cost
