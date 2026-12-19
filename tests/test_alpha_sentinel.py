@@ -370,14 +370,26 @@ def test_free_tool_has_sample_route():
 
 
 def test_invalid_args_rejected_before_payment_gate():
-    """Malformed arguments must be a client error, not a chargeable 402."""
+    """Paid calls with malformed args fail before settle; unpaid probes still get x402 challenge."""
     import asyncio
 
     from app.mcp_http import handle_jsonrpc
 
-    async def call(name, args):
+    fake_payment_meta = {
+        "x402/payment": {
+            "x402Version": 2,
+            "scheme": "exact",
+            "network": "eip155:8453",
+            "payload": {},
+        }
+    }
+
+    async def call(name, args, meta=None):
+        params = {"name": name, "arguments": args}
+        if meta is not None:
+            params["_meta"] = meta
         return await handle_jsonrpc({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                                    "params": {"name": name, "arguments": args}})
+                                    "params": params})
 
     bad_cases = [
         ("fetch_price", {"symbol": 123}, "not of type"),
@@ -388,20 +400,103 @@ def test_invalid_args_rejected_before_payment_gate():
         ("tokenized_stock_lookup", {}, "required property"),
     ]
     for name, args, needle in bad_cases:
-        res = asyncio.run(call(name, args))
-        result = res.get("result") or {}
-        assert result.get("isError") is True, f"{name} {args} should fail validation"
-        text = result["content"][0]["text"]
-        assert "Invalid arguments" in text, f"{name} {args}: {text[:120]}"
-        assert needle in text, f"{name} {args}: expected {needle!r} in {text[:120]}"
-        # Crucially: this must NOT be a payment challenge.
-        assert "x402Version" not in text, f"{name} {args} got a 402 challenge"
-        assert "Payment required" not in text
+        # Paid caller: MUST reject malformed arguments before verify/settle (never charge).
+        paid_res = asyncio.run(call(name, args, meta=fake_payment_meta))
+        paid_result = paid_res.get("result") or {}
+        assert paid_result.get("isError") is True, f"{name} {args} should fail validation"
+        paid_text = paid_result["content"][0]["text"]
+        assert "Invalid arguments" in paid_text, f"{name} {args}: {paid_text[:120]}"
+        assert needle in paid_text, f"{name} {args}: expected {needle!r} in {paid_text[:120]}"
+        assert "x402Version" not in paid_text, f"paid bad args must not re-challenge/settle"
 
-    # A valid but unpaid call still returns the 402 challenge.
+        # Unpaid probe (x402-trust / Bazaar): MUST still receive x402 PaymentRequired + input_hint.
+        unpaid_res = asyncio.run(call(name, args))
+        unpaid_result = unpaid_res.get("result") or {}
+        assert unpaid_result.get("isError") is True
+        sc = unpaid_result.get("structuredContent") or {}
+        assert sc.get("x402Version") == 2, f"unpaid probe {name} {args} missing x402 challenge"
+        assert sc.get("accepts"), f"unpaid probe {name} {args} missing accepts[]"
+        assert needle in (sc.get("input_hint") or ""), f"expected hint containing {needle!r}"
+
+    # A valid unpaid call returns the 402 challenge without an input_hint.
     ok = asyncio.run(call("fetch_price", {"symbol": "btc"}))
-    ok_text = ok["result"]["content"][0]["text"]
-    assert "x402Version" in ok_text and "Payment required" in ok_text
+    ok_sc = ok["result"]["structuredContent"]
+    assert ok_sc["x402Version"] == 2 and "input_hint" not in ok_sc
+
+
+def test_initialize_negotiates_modern_mcp_protocol_versions():
+    """x402-trust and modern MCP clients negotiate 2025-03-26 / 2025-06-18 / 2025-11-25."""
+    import asyncio
+
+    from app.mcp_http import handle_jsonrpc
+
+    for ver in ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"):
+        resp = asyncio.run(handle_jsonrpc({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": ver,
+                "capabilities": {},
+                "clientInfo": {"name": "x402-trust", "version": "1.0"},
+            },
+        }))
+        assert "error" not in resp, f"initialize failed for {ver}: {resp}"
+        assert resp["result"]["protocolVersion"] == ver
+
+
+@pytest.mark.asyncio
+async def test_x402_trust_mcp_probe_succeeds_on_all_four_mcp_paths(client):
+    """Simulate x402-trust's full MCP handshake + unpaid paywall probe on all 4 failing URLs."""
+    for path in ("/mcp", "/mcp/mcp", "/api/mcp", "/api/mcp/mcp"):
+        init = await client.post(
+            path,
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": {"name": "x402-trust", "version": "1.0"},
+                },
+            },
+        )
+        assert init.status_code == 200, f"{path} initialize failed: {init.text}"
+        init_body = init.json()
+        assert "error" not in init_body
+        assert init_body["result"]["protocolVersion"] == "2025-06-18"
+
+        listed = await client.post(
+            path,
+            json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+        )
+        assert listed.status_code == 200
+        tools = listed.json()["result"]["tools"]
+        assert any(t["name"] == "fetch_price" for t in tools)
+
+        # Unpaid probe with empty arguments must yield valid x402 v2 PaymentRequired.
+        probe = await client.post(
+            path,
+            json={
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "fetch_price", "arguments": {}},
+            },
+        )
+        assert probe.status_code == 200
+        res = probe.json()["result"]
+        assert res["isError"] is True
+        sc = res["structuredContent"]
+        assert sc["x402Version"] == 2
+        assert sc["accepts"][0]["amount"] == "5000"
+        assert res["_meta"]["x402/payment-required"]["x402Version"] == 2
+
+        # Empty {} non-JSON-RPC POST must return -32600 instead of 204.
+        bad = await client.post(path, json={})
+        assert bad.status_code == 200
+        assert bad.json()["error"]["code"] == -32600
 
 
 def test_initialize_rejects_unsupported_protocol_version():

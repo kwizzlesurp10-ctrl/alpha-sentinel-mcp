@@ -164,6 +164,8 @@ async def execute_paid_mcp_tool(
     arguments: dict[str, Any],
     payment_body: dict[str, Any] | None,
     handler: Any,
+    *,
+    input_hint: str | None = None,
 ) -> dict[str, Any]:
     """Run handler after verify+settle when payment_body present; else payment required."""
     if tool_name not in PAID_TOOLS:
@@ -171,6 +173,8 @@ async def execute_paid_mcp_tool(
 
     if not payment_body:
         sc = payment_required_structured_content(tool_name)
+        if input_hint:
+            sc["input_hint"] = input_hint
         return {
             "isError": True,
             "content": [{"type": "text", "text": json.dumps(sc)}],

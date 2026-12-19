@@ -16,10 +16,18 @@ from app.tools_registry import (
 
 logger = logging.getLogger(__name__)
 
-# Only this version is served. Requesting anything else must be rejected rather
-# than echoed, otherwise clients think they negotiated a version they did not.
-PROTOCOL_VERSION = "2024-11-05"
-SUPPORTED_PROTOCOL_VERSIONS = {PROTOCOL_VERSION}
+# Support all published MCP Streamable HTTP protocol versions so modern
+# clients and probers (e.g. x402-trust, Claude, Cursor, @modelcontextprotocol/sdk)
+# negotiate cleanly while bogus/unknown versions are still rejected.
+PROTOCOL_VERSION = "2025-06-18"
+SUPPORTED_PROTOCOL_VERSIONS = frozenset(
+    {
+        "2024-11-05",
+        "2025-03-26",
+        "2025-06-18",
+        "2025-11-25",
+    }
+)
 SERVER_NAME = "alpha-sentinel"
 SERVER_VERSION = "0.2.1"
 
@@ -41,8 +49,12 @@ def mcp_tools() -> list[dict[str, Any]]:
 
 
 def initialize_result(client_version: str | None = None) -> dict[str, Any]:
-    # Always report the version we actually serve, never the requested one.
-    version = PROTOCOL_VERSION
+    # Echo the requested version when supported; otherwise report our latest.
+    version = (
+        client_version
+        if client_version in SUPPORTED_PROTOCOL_VERSIONS
+        else PROTOCOL_VERSION
+    )
     return {
         "protocolVersion": version,
         "capabilities": {"tools": {"listChanged": False}},
@@ -139,28 +151,15 @@ async def call_tool(
     if spec is None:
         return {"isError": True, "content": [{"type": "text", "text": f"Unknown tool: {name}"}]}
 
-    # Validate against the tool's inputSchema BEFORE the payment gate so a
-    # malformed payload is a cheap client error, not a chargeable 402.
-    # jsonschema is already a dependency; this is the same schema the MCP
-    # clients advertise, so clients and server cannot drift silently.
-    from jsonschema import Draft202012Validator
+    # MCP x402 transport: payment rides in params._meta["x402/payment"]. Older
+    # clients nested _meta inside arguments; accept both, never pass it on.
+    payment_meta = extract_mcp_payment_meta({"_meta": meta}) if isinstance(meta, dict) else None
+    if payment_meta is None:
+        payment_meta = extract_mcp_payment_meta(arguments)
+    arguments.pop("_meta", None)
+    arguments.pop("meta", None)
 
-    schema = spec.get("inputSchema")
-    if schema:
-        errors = sorted(
-            Draft202012Validator(schema).iter_errors(arguments),
-            key=lambda e: list(e.absolute_path),
-        )
-        if errors:
-            first = errors[0]
-            path = "/".join(str(p) for p in first.absolute_path) or "<root>"
-            return {
-                "isError": True,
-                "content": [{
-                    "type": "text",
-                    "text": f"Invalid arguments for {name}: {first.message} (at {path})",
-                }],
-            }
+    validation_error = validate_tool_arguments(name, arguments)
 
     async def handler(args: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -173,17 +172,39 @@ async def call_tool(
             "structuredContent": result,
         }
 
-    # MCP x402 transport: payment rides in params._meta["x402/payment"]. Older
-    # clients nested _meta inside arguments; accept both, never pass it on.
-    payment_meta = extract_mcp_payment_meta({"_meta": meta}) if isinstance(meta, dict) else None
-    if payment_meta is None:
-        payment_meta = extract_mcp_payment_meta(arguments)
-    arguments.pop("_meta", None)
-    arguments.pop("meta", None)
     if name in FREE_TOOLS:
+        if validation_error is not None:
+            return {
+                "isError": True,
+                "content": [{
+                    "type": "text",
+                    "text": f"Invalid arguments for {name}: {validation_error}",
+                }],
+            }
         return await handler(arguments)
 
-    return await execute_paid_mcp_tool(name, arguments, payment_meta, handler)
+    # For paid tools:
+    # - Unpaid discovery/prober calls (e.g. x402-trust sending arguments={})
+    #   MUST still receive the x402 v2 PaymentRequired challenge (with an
+    #   optional input_hint if args are missing/malformed).
+    # - Paid calls validate inputSchema BEFORE verify/settle so a paying buyer
+    #   with malformed arguments is rejected without being charged.
+    if payment_meta is not None and validation_error is not None:
+        return {
+            "isError": True,
+            "content": [{
+                "type": "text",
+                "text": f"Invalid arguments for {name}: {validation_error}",
+            }],
+        }
+
+    return await execute_paid_mcp_tool(
+        name,
+        arguments,
+        payment_meta,
+        handler,
+        input_hint=validation_error if payment_meta is None else None,
+    )
 
 
 def validate_tool_arguments(
@@ -223,8 +244,6 @@ def validate_tool_arguments(
 
 def _json_args_from_request(request) -> dict[str, Any]:
     """Best-effort argument extraction from an incoming HTTP request."""
-    import json as _json
-
     # The tool handlers already parse query/body into arguments; do NOT guess
     # from raw query params here, or a valid call with an empty body would look
     # like "{}" and fail required-field validation before the payment gate.
@@ -250,6 +269,9 @@ async def handle_jsonrpc(payload: dict[str, Any]) -> dict[str, Any] | None:
     params = payload.get("params") or {}
     if not isinstance(params, dict):
         params = {}
+
+    if not isinstance(method, str) or not method.strip():
+        return jsonrpc_error(req_id, -32600, "Invalid Request: method is required")
 
     if method in ("notifications/initialized", "initialized"):
         return None
