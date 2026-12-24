@@ -83,3 +83,4 @@ dashboard/dist/
 
 # Local CI tooling (downloaded in GitHub Actions, not versioned)
 /gitleaks
+.env*
