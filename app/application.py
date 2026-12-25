@@ -30,8 +30,10 @@ from app.intelligence.risk import calculate_risk_score_endpoint
 from app.intelligence.sentiment import aggregate_sentiment_endpoint
 from app.intelligence.volatility import analyze_volatility_endpoint
 from app.payments import (
+    bind_request_base,
     paid_catalog,
     paid_tool_for_request_path,
+    reset_request_base,
     resource_url_from_path,
 )
 from app.payto_guard import assert_pay_to_allowed
@@ -154,6 +156,20 @@ async def _as_json_response(response):
     return JSONResponse(status_code=response.status_code, content=content, headers=headers)
 
 
+def _drop_content_length(response):
+    """Vercel's Python runtime raises if the streamed body exceeds Content-Length.
+
+    BaseHTTPMiddleware re-buffers the downstream body and can emit more bytes
+    than the length Starlette already wrote. Dropping the header lets the
+    runtime frame the real body. This was 500ing POST /mcp and paid POSTs —
+    the calls that have to succeed for a sale.
+    """
+    headers = getattr(response, "headers", None)
+    if headers is not None and "content-length" in headers:
+        del headers["content-length"]
+    return response
+
+
 @app.middleware("http")
 async def normalize_vercel_api_path(request: Request, call_next):
     """Map Vercel function paths so routes resolve under /api/* and bare /*.
@@ -164,6 +180,14 @@ async def normalize_vercel_api_path(request: Request, call_next):
       - /health (via rewrite)
       - /index / /index.py quirks
     """
+    token = bind_request_base(request)
+    try:
+        return _drop_content_length(await _dispatch_http(request, call_next))
+    finally:
+        reset_request_base(token)
+
+
+async def _dispatch_http(request: Request, call_next):
     path = request.scope.get("path", "") or "/"
 
     # Strip accidental script suffixes
@@ -203,7 +227,7 @@ async def normalize_vercel_api_path(request: Request, call_next):
             gate = await handle_paid_tool_request(
                 request,
                 tool_name,
-                resource_url_from_path(path),
+                resource_url_from_path(path, request),
             )
             if gate is not None:
                 return gate
@@ -970,7 +994,7 @@ async def get_pulse_report(request: Request, block_depth: int = Query(default=12
                 content={"error": "x402_seller_misconfigured", "detail": reason},
             )
 
-    resource_url = resource_url_from_path(str(request.url.path))
+    resource_url = resource_url_from_path(str(request.url.path), request)
     try:
         challenge = _build_pulse_challenge(resource_url)
     except Exception as exc:

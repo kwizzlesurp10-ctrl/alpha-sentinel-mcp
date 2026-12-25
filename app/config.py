@@ -58,7 +58,7 @@ class Settings(BaseSettings):
     host: str = "0.0.0.0"  # nosec B104 — intentional bind for containers/Render
     port: int = 8403
     upgrade_url: str = "http://localhost:8403/upgrade"
-    public_base_url: str = "https://alpha-sentinel-mcp.vercel.app"
+    public_base_url: str = "https://sentinel.kwizzlesurp.com"
 
     free_tier_monthly_quota: int = 500
     free_tier_rate_limit_per_min: int = 10

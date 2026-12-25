@@ -20,10 +20,13 @@ _MAX_ATTEMPTS = 3
 # Short-TTL cache so a report's price + volatility + risk calls share one
 # upstream read per symbol instead of firing several CoinGecko requests in a
 # burst (which is what trips the free-tier rate limit).
-_PRICE_CACHE_TTL_S = 30.0
-_HISTORY_CACHE_TTL_S = 60.0
+_PRICE_CACHE_TTL_S = 45.0
+_HISTORY_CACHE_TTL_S = 300.0
 _price_cache: dict[str, tuple[float, dict]] = {}
 _history_cache: dict[tuple[str, int], tuple[float, list]] = {}
+# Last good history series, kept after TTL so a CoinGecko 429 still fills a
+# paid volatility/report call instead of 502ing after the buyer authorized.
+_history_stale: dict[str, list] = {}
 
 
 def _now_mono() -> float:
@@ -305,6 +308,7 @@ async def get_price_history(
                 for ts, price in prices
             ]
             _cache_put(_history_cache, cache_key, result, _HISTORY_CACHE_TTL_S)
+            _history_stale[cache_key] = result
             return result
         except Exception:
             # Some gateways rate-limit /market_chart specifically. For short
@@ -314,7 +318,16 @@ async def get_price_history(
                 ranged = await _history_via_range(coin_id, days, currency)
                 if ranged is not None:
                     _cache_put(_history_cache, cache_key, ranged, _HISTORY_CACHE_TTL_S)
+                    _history_stale[cache_key] = ranged
                     return ranged
+            stale = _history_stale.get(cache_key)
+            if stale:
+                logger.warning(
+                    "CoinGecko history unavailable for %s; serving last good series (%d pts)",
+                    coin_id,
+                    len(stale),
+                )
+                return stale
             raise
 
 

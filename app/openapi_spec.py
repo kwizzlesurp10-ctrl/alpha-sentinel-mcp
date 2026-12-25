@@ -108,8 +108,8 @@ def decorate_openapi(schema: dict[str, Any]) -> dict[str, Any]:
         "url": "https://kwizzlesurp.com",
     })
     schema["servers"] = [
-        {"url": "https://sentinel.kwizzlesurp.com", "description": "Custom Domain Gateway (kwizzlesurp.com)"},
-        {"url": "https://alpha-sentinel-mcp.vercel.app", "description": "Primary Vercel Gateway"},
+        {"url": "https://sentinel.kwizzlesurp.com", "description": "Primary revenue origin"},
+        {"url": "https://alpha-sentinel-mcp.vercel.app", "description": "Vercel alias"},
     ]
 
     paths = schema.get("paths") or {}

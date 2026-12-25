@@ -6,6 +6,7 @@ payment-required bodies without a chain. Buyer private keys never live here.
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from typing import Any
 from urllib.parse import urlparse
 
@@ -23,8 +24,91 @@ from app.tools_registry import (
 # Base mainnet USDC (native token for x402 exact scheme on eip155:8453).
 USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
 
-def public_base_url() -> str:
+# Hosts allowed to appear in resource.url. Anything else falls back to the
+# configured origin so a spoofed Host cannot redirect the USDC authorization.
+_CANONICAL_HOSTS = frozenset({
+    "sentinel.kwizzlesurp.com",
+    "alpha-sentinel-mcp.vercel.app",
+})
+
+# Set for the duration of one HTTP request. public_base_url() reads it so
+# 402 challenges, MCP, A2A, and /.well-known all name the host the buyer hit.
+_request_base: ContextVar[str | None] = ContextVar("x402_request_base", default=None)
+
+# Discovery order: unique Base tokenized-stock routes first (low COGS, no
+# free public substitute), then computed scores, then the expensive bundle,
+# then commodity feeds that compete with free APIs. Free tools sort last.
+_ROUTE_PROFIT_RANK = {
+    "tokenized_stock_peg_gap_radar": 0,
+    "tokenized_stock_nav_deviation": 1,
+    "tokenized_stock_research_brief": 2,
+    "tokenized_stock_model_portfolio": 3,
+    "tokenized_stock_corporate_action": 4,
+    "tokenized_stock_lookup": 5,
+    "tokenized_stock_list": 6,
+    "tokenized_stock_seal_receipt": 7,
+    "calculate_risk_score": 8,
+    "generate_market_report": 9,
+    "analyze_volatility": 10,
+    "aggregate_sentiment": 11,
+    "fetch_price": 12,
+}
+
+
+def configured_public_base() -> str:
     return settings.public_base_url.rstrip("/")
+
+
+def public_base_url() -> str:
+    override = _request_base.get()
+    if override:
+        return override.rstrip("/")
+    return configured_public_base()
+
+
+def request_public_base(request: Any | None) -> str:
+    """Origin of this request when it is one of our seller hosts.
+
+    x402 binds the USDC authorization to resource.url. A challenge that names
+    alpha-sentinel-mcp.vercel.app while the buyer called sentinel.kwizzlesurp.com
+    is dropped by strict clients and catalog monitors — a live 402 surface
+    that never settles.
+    """
+    configured = configured_public_base()
+    if request is None:
+        return configured
+    headers = getattr(request, "headers", None)
+    if headers is None:
+        return configured
+    raw_host = headers.get("x-forwarded-host") or headers.get("host") or ""
+    hostname = str(raw_host).split(",")[0].strip().lower().split(":")[0]
+    if not hostname:
+        return configured
+    allowed = set(_CANONICAL_HOSTS)
+    parsed = urlparse(configured)
+    if parsed.hostname:
+        allowed.add(parsed.hostname.lower())
+    if hostname not in allowed:
+        return configured
+    raw_proto = headers.get("x-forwarded-proto") or ""
+    proto = str(raw_proto).split(",")[0].strip().lower() or "https"
+    if proto not in ("https", "http"):
+        proto = "https"
+    return f"{proto}://{hostname}"
+
+
+def bind_request_base(request: Any | None):
+    return _request_base.set(request_public_base(request))
+
+
+def reset_request_base(token) -> None:
+    _request_base.reset(token)
+
+
+def _catalog_sort_key(name: str, is_free: bool) -> tuple[int, int, str]:
+    if is_free:
+        return (1, 100, name)
+    return (0, _ROUTE_PROFIT_RANK.get(name, 50), name)
 
 
 def seller_pay_to() -> str:
@@ -83,6 +167,7 @@ def paid_catalog(base_url: str | None = None, network: str | None = None,
                 "description": spec["description"].strip().split("\n", 1)[0].strip(),
             }
         )
+    catalog.sort(key=lambda item: _catalog_sort_key(item["name"], item["tier"] == "free"))
     return catalog
 
 
@@ -111,6 +196,7 @@ def all_tool_resources(base_url: str | None = None) -> list[dict[str, Any]]:
                 },
             }
         )
+    out.sort(key=lambda item: _catalog_sort_key(item["name"], item["price"] == "free"))
     return out
 
 
@@ -182,9 +268,12 @@ def paid_tool_for_request_path(path: str) -> str | None:
     return None
 
 
-def resource_url_from_path(path: str) -> str:
+def resource_url_from_path(path: str, request: Any | None = None) -> str:
     parsed = urlparse(path)
     bare = parsed.path or path
     if bare.startswith("/api/"):
         bare = bare[4:] or "/"
-    return f"{public_base_url()}{bare}"
+    if not bare.startswith("/"):
+        bare = "/" + bare
+    base = request_public_base(request) if request is not None else public_base_url()
+    return f"{base}{bare}"
