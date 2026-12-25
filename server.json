@@ -1,8 +1,8 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.kwizzlesurp10-ctrl/alpha-sentinel-mcp",
-  "description": "Real-time crypto & tokenized equity intelligence MCP over x402 USDC on Base mainnet.",
-  "version": "0.2.1",
+  "description": "Peg-Gap radar for Base tokenized stocks, then NAV, research briefs, and crypto hooks. x402 USDC on Base. Research only.",
+  "version": "0.3.0",
   "repository": {
     "url": "https://github.com/kwizzlesurp10-ctrl/alpha-sentinel-mcp",
     "source": "github"
@@ -10,7 +10,7 @@
   "remotes": [
     {
       "type": "streamable-http",
-      "url": "https://alpha-sentinel-mcp.vercel.app/mcp"
+      "url": "https://sentinel.kwizzlesurp.com/mcp"
     }
   ]
 }

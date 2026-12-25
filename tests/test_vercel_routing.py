@@ -77,6 +77,26 @@ async def test_mcp_post_initialize():
 
 
 @pytest.mark.asyncio
+async def test_peg_gap_sample_is_a_free_preview():
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post("/tools/tokenized_stock_peg_gap_radar/sample")
+    assert response.status_code == 200
+    lowered = {k.lower() for k in response.headers}
+    assert "payment-required" not in lowered
+    assert "payment-signature" not in lowered
+    body = response.json()
+    assert body.get("sample") is True
+    assert body.get("paid") is False
+    blob = str(body).lower()
+    assert "research only" in blob
+    assert "not investment advice" in blob
+    assert "upsell_url" in body
+    assert body["upsell_url"].endswith("/tools/tokenized_stock_peg_gap_radar")
+    assert "gap percent" in blob
+    assert body["preview"]["catalog_excerpt"][0]["symbol"] == "CRCLc"
+
+
+@pytest.mark.asyncio
 async def test_fetch_price_sample_route(monkeypatch):
     from tests.conftest import MOCK_BTC_USD
 

@@ -362,13 +362,13 @@ async def test_server_json_and_agent_card_version_alignment(client):
     assert server_resp.status_code == 200
     server_doc = server_resp.json()
     assert server_doc["name"] == "io.github.kwizzlesurp10-ctrl/alpha-sentinel-mcp"
-    assert server_doc["version"] == "0.2.1"
+    assert server_doc["version"] == "0.3.0"
 
     card_resp = await client.get("/.well-known/agent-card.json")
     assert card_resp.status_code == 200
     card = card_resp.json()
     assert card["protocolVersion"] == "0.3.0"
-    assert card["version"] == "0.2.1"
+    assert card["version"] == "0.3.0"
     assert card["preferredTransport"] == "JSONRPC"
     assert card["supportedInterfaces"] == [
         {

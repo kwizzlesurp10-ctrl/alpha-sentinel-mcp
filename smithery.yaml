@@ -1,8 +1,8 @@
 name: alpha-sentinel-mcp
-title: Alpha Sentinel Volatility
+title: Alpha Sentinel Peg-Gap
 description: >
-  Pay-per-call crypto market intelligence MCP for A2A agents.
-  Streamable HTTP at /mcp. x402 / AgentCash USDC on Base.
+  Peg-gap radar for Base tokenized stocks, paid per call in USDC on Base.
+  Streamable HTTP at https://sentinel.kwizzlesurp.com/mcp. Research only.
 homepage: https://github.com/kwizzlesurp10-ctrl/alpha-sentinel-mcp
 startCommand:
   type: http

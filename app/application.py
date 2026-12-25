@@ -14,6 +14,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Res
 from fastapi.routing import APIRouter
 
 from app.agent_surface import (
+    X402_TRUST_VERIFICATION,
     agent_card,
     llms_txt,
     mcp_well_known,
@@ -59,8 +60,12 @@ assert_pay_to_allowed(settings.x402_pay_to_address)
 
 app = FastAPI(
     title="Alpha Sentinel MCP Server",
-    description="Market Intelligence x402 Marketplace — predictive crypto intel for AI agents.",
-    version="0.2.1",
+    description=(
+        "Peg-Gap on Base tokenized stocks: on-chain DEX price versus the underlying "
+        "reference. NAV deviation, research briefs, and crypto research hooks follow. "
+        "x402 USDC on Base. Research only — no trading."
+    ),
+    version="0.3.0",
     contact={"name": "Keith Severson", "email": settings.contact_email},
     docs_url="/openapi",
 )
@@ -342,7 +347,7 @@ async def health_check():
     return {
         "status": status,
         "service": "alpha-sentinel-api",
-        "version": "0.2.1",
+        "version": "0.3.0",
         "timestamp": _now_iso(),
         "components": {
             "api": "running",
@@ -448,6 +453,57 @@ async def doctor():
     return {"status": worst, "timestamp": _now_iso(), "checks": checks}
 
 
+_STOCK_SAMPLE_PRICE = {
+    "tokenized_stock_peg_gap_radar": 0.03,
+    "tokenized_stock_nav_deviation": 0.02,
+    "tokenized_stock_research_brief": 0.05,
+    "tokenized_stock_model_portfolio": 0.08,
+}
+
+
+def _stock_sample_payload(tool_name: str, args: dict) -> dict:
+    """Free preview that cannot 502 and does not invent a live gap or NAV."""
+    from app.payments import public_base_url
+    from app.stocksmaxxing.disclaimer import DISCLAIMER_SHORT
+
+    symbols = args.get("symbols")
+    if isinstance(symbols, list) and symbols:
+        symbol = str(symbols[0])
+    elif isinstance(args.get("symbol"), str) and args["symbol"]:
+        symbol = str(args["symbol"])
+    else:
+        symbol = "CRCLc"
+    base = public_base_url().rstrip("/")
+    return {
+        "sample": True,
+        "paid": False,
+        "tool": tool_name,
+        "fixed_input": args,
+        "preview": {
+            "truncated": True,
+            "symbol": symbol,
+            "catalog_excerpt": [
+                {
+                    "symbol": "CRCLc",
+                    "name": "Circle Internet Group Inc.",
+                    "chain": "base",
+                }
+            ],
+            "withheld": (
+                "Live DEX price, NAV, gap percent, and portfolio weights "
+                "are not in this preview and are not invented here."
+            ),
+        },
+        "disclaimer": DISCLAIMER_SHORT,
+        "research_only": True,
+        "not_investment_advice": True,
+        "no_trading_or_execution": True,
+        "us_person_trading_not_supported": True,
+        "upsell_url": f"{base}/tools/{tool_name}",
+        "price_usdc": _STOCK_SAMPLE_PRICE[tool_name],
+    }
+
+
 SAMPLE_INPUTS: dict[str, dict] = {
     "fetch_price": {"symbol": "btc"},
     "analyze_volatility": {"symbol": "btc", "window_minutes": 60, "z_threshold": 2.0},
@@ -496,6 +552,11 @@ async def _run_tool_sample(tool_name: str) -> dict:
         return cached
 
     args = SAMPLE_INPUTS[tool_name]
+    if tool_name in _STOCK_SAMPLE_PRICE:
+        payload = _stock_sample_payload(tool_name, args)
+        sample_cache_set(cache_key, payload)
+        return payload
+
     from app.mcp_http import run_tool_sample
 
     result = await run_tool_sample(tool_name, args)
@@ -624,7 +685,9 @@ async def http_analyze_volatility(request: Request):
 async def http_aggregate_sentiment(request: Request):
     params = await _request_params(request)
     symbols = _as_list(params.get("symbols"), ["btc", "eth"])
-    sources = _as_list(params.get("sources"), ["twitter", "reddit"])
+    sources = params.get("sources")
+    if sources is not None:
+        sources = _as_list(sources, None)
     window_minutes = int(params.get("window_minutes") or 60)
     try:
         return await aggregate_sentiment_endpoint(symbols, sources, window_minutes)
@@ -799,8 +862,7 @@ async def well_known_x402_endpoint():
 async def well_known_x402_trust_txt():
     """Domain ownership proof for x402-trust.com provider verification."""
     return (
-        "x402-trust-verification=v1:"
-        "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAES7UjJ9XFU1xMwtXSfsSyOnBoTxMBdKTvypTHDwxiWeIzJ5k3JLtJRDtBo435MFhItcelm_1GFzzsF3ltaL6tjA\n"
+        X402_TRUST_VERIFICATION + "\n"
     )
 
 

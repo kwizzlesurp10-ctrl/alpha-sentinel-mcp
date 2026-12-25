@@ -222,6 +222,10 @@
 
         <h1>Grounding agent research with real-time sentiment analysis</h1>
 
+        <div class="callout">
+            <strong>What this tool actually returns:</strong> <code>aggregate_sentiment</code> is a market-wide Fear & Greed proxy (alternative.me). It does not read social posts. Alpha Sentinel does not route, split, or place orders. The differentiated paid route is <a href="/tools/tokenized_stock_peg_gap_radar">tokenized_stock_peg_gap_radar</a> at $0.03 USDC. Preview: <code>POST /tools/tokenized_stock_peg_gap_radar/sample</code>.
+        </div>
+
         <p>
             When an autonomous execution agent submits a large market order or single-block AMM swap during a narrative-driven social momentum surge, market makers widen spreads and MEV searchers sandwich the transaction—resulting in 40 to 250 bps of avoidable execution slippage. This engineering playbook demonstrates <strong>reducing slippage with real-time sentiment analysis</strong> by combining Alpha Sentinel's <code>aggregate_sentiment</code> tool (<code>$0.01 USDC</code>) with <code>analyze_volatility</code> (<code>$0.02 USDC</code>) and <code>calculate_risk_score</code> (<code>$0.03 USDC</code>) to detect crowd-driven order-book thinning and dynamically select between single-fill execution, Time-Weighted Average Price (TWAP) / Volume-Weighted Average Price (VWAP) child-order slicing, or temporary execution deferral.
         </p>

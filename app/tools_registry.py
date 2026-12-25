@@ -19,22 +19,11 @@ from typing import Any
 TOOL_SPECS: list[dict[str, Any]] = [
     {
         "name": "fetch_price",
-        "description": """Fetch real-time cryptocurrency price from CoinGecko API.
-        
-Returns current price, 24h change, and trading volume for any supported cryptocurrency.
+        "description": """Spot cryptocurrency price from CoinGecko, with Coinbase spot as fallback.
 
-**Use Case:** Get instant price data before executing trades or analyzing positions.
+45-second cache. Returns price_usd, 24h change, and volume. Research only — not a trading endpoint.
 
-**Cost:** $0.005 USD per call (cheapest tier - high frequency allowed)
-
-**Example Response:**
-{
-  "symbol": "bitcoin",
-  "price_usd": 67842.50,
-  "change_24h": 2.34,
-  "volume_24h": 28500000000,
-  "timestamp": "2026-08-24T15:30:00Z"
-}""",
+**Cost:** $0.005 USD per call""",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -134,18 +123,11 @@ Configurable thresholds and time windows for customized analysis.
     },
     {
         "name": "aggregate_sentiment",
-        "description": """Aggregate social media sentiment across multiple sources.
-        
-Combines Twitter/X, Reddit, and other platforms into unified sentiment scores (-1.0 to +1.0).
-Detects momentum shifts and trend changes in community opinion.
+        "description": """Market-wide Fear & Greed proxy from alternative.me. Macro only.
 
-**Use Case:** Gauge market psychology before major moves.
+Not per-symbol social sentiment. No social network is queried. The sources field is accepted and ignored. The same index is copied onto each requested symbol and labelled macro_proxy.
 
-**Cost:** $0.01 USD per call
-
-**Sources:** twitter, reddit, telegram, news
-
-**Output:** Overall sentiment category (bullish/neutral/bearish) with breakdown by source.""",
+**Cost:** $0.01 USD per call""",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -157,9 +139,8 @@ Detects momentum shifts and trend changes in community opinion.
                 },
                 "sources": {
                     "type": "array",
-                    "items": {"type": "string", "enum": ["twitter", "reddit", "telegram", "news"]},
-                    "default": ["twitter", "reddit"],
-                    "description": "Data sources to query",
+                    "items": {"type": "string"},
+                    "description": "Ignored. Response is a market-wide Fear & Greed proxy, not a social feed.",
                 },
                 "window_minutes": {
                     "type": "integer",
@@ -344,6 +325,30 @@ from app.stocksmaxxing.registry import (
 )
 
 TOOL_SPECS.extend(STOCKSMAXXING_TOOL_SPECS)
+
+# Discovery order: differentiated stock routes first, commodity crypto feeds last.
+_DISCOVERY_ORDER = [
+    "tokenized_stock_peg_gap_radar",
+    "tokenized_stock_nav_deviation",
+    "tokenized_stock_research_brief",
+    "tokenized_stock_model_portfolio",
+    "tokenized_stock_corporate_action",
+    "tokenized_stock_lookup",
+    "tokenized_stock_list",
+    "tokenized_stock_seal_receipt",
+    "calculate_risk_score",
+    "generate_market_report",
+    "analyze_volatility",
+    "aggregate_sentiment",
+    "fetch_price",
+    "payment_option_usage",
+]
+_specs_by_name = {spec["name"]: spec for spec in TOOL_SPECS}
+_missing = [name for name in _DISCOVERY_ORDER if name not in _specs_by_name]
+_extra = [spec["name"] for spec in TOOL_SPECS if spec["name"] not in set(_DISCOVERY_ORDER)]
+if _missing or _extra:
+    raise RuntimeError(f"discovery order drift missing={_missing} extra={_extra}")
+TOOL_SPECS[:] = [_specs_by_name[name] for name in _DISCOVERY_ORDER]
 
 # ============================================================================
 # Derived Constants (computed from TOOL_SPECS)

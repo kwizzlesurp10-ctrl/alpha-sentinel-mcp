@@ -35,7 +35,7 @@ async def test_semantic_landing_page_human_seo(client):
     html = resp.text
 
     # 1. Exact H1 Header
-    assert "<h1>Predictive Crypto Intelligence Hub for AI Agents.</h1>" in html
+    assert "<h1>Peg-Gap Radar for Base Tokenized Stocks.</h1>" in html
 
     # 2. Keyword Clusters
     for kw in (

@@ -44,6 +44,42 @@ def test_catalog_leads_with_high_margin_stock_routes():
     assert names[-1] == "fetch_price"
 
 
+def test_discovery_copy_leads_with_peg_gap_and_does_not_invent_social():
+    from app.agent_surface import agent_card, mcp_well_known
+    from app.mcp_http import tools_list_result
+    from app.tools_registry import get_tool_spec
+
+    card = agent_card()
+    paid_skills = [s for s in card["skills"] if s["price_usdc"] != "free"]
+    assert paid_skills[0]["id"] == "tokenized_stock_peg_gap_radar"
+    assert card["name"] == "Alpha Sentinel Peg-Gap"
+    assert card["description"].startswith("Peg-Gap")
+
+    tools = tools_list_result()["tools"]
+    assert tools[0]["name"] == "tokenized_stock_peg_gap_radar"
+    manifest = mcp_well_known()
+    assert manifest["tools"][0]["name"] == "tokenized_stock_peg_gap_radar"
+    assert manifest["description"].startswith("Peg-Gap")
+    assert manifest["version"] == "0.3.0"
+
+    sentiment = get_tool_spec("aggregate_sentiment")["description"].lower()
+    assert "fear" in sentiment and "greed" in sentiment
+    assert "twitter" not in sentiment
+    assert "reddit" not in sentiment
+    price = get_tool_spec("fetch_price")["description"].lower()
+    assert "coingecko" in price and "coinbase" in price and "45" in price
+
+
+def test_published_trust_key_is_not_a_forged_payto_signature():
+    from app.agent_surface import ownership_proofs, well_known_x402
+
+    proofs = ownership_proofs()
+    assert len(proofs) == 1
+    assert proofs[0].startswith("x402-trust-verification=v1:")
+    assert "ownershipProofs" in well_known_x402()
+    assert well_known_x402()["ownershipProofs"] == proofs
+
+
 def test_bind_request_base_scopes_public_urls():
     from app.payments import public_base_url
 

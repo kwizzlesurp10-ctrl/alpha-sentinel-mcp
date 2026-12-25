@@ -276,10 +276,10 @@ Example composite: Buy raw prices from 3 upstream → aggregate → resell as "P
 ## 📈 Bazaar Discovery
 
 Listed on CDP Bazaar with:
-- Service name: `Alpha Sentinel Volatility` (CDP Bazaar ≤32 chars)
-- Tags: `volatility,crypto,intelligence,x402,mcp` (max 5)
-- Ownership proof: signed with receive address
-- Catalog URL: `https://alpha-sentinel-mcp.vercel.app/.well-known/x402`
+- Service name: `Alpha Sentinel Peg-Gap` (CDP Bazaar ≤32 chars)
+- Tags: `tokenized-stocks,peg-gap,x402,base,volatility` (max 5)
+- Ownership proof: the published x402-trust verification key at `/.well-known/x402-trust.txt` (not a payTo signature)
+- Catalog URL: `https://sentinel.kwizzlesurp.com/.well-known/x402`
 
 ## 🎓 Documentation
 

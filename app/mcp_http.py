@@ -29,7 +29,7 @@ SUPPORTED_PROTOCOL_VERSIONS = frozenset(
     }
 )
 SERVER_NAME = "alpha-sentinel"
-SERVER_VERSION = "0.2.1"
+SERVER_VERSION = "0.3.0"
 
 
 def mcp_tools() -> list[dict[str, Any]]:
@@ -60,9 +60,9 @@ def initialize_result(client_version: str | None = None) -> dict[str, Any]:
         "capabilities": {"tools": {"listChanged": False}},
         "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
         "instructions": (
-            "Alpha Sentinel market intelligence over x402 on Base. All tools require "
-            "USDC payment (HTTP PAYMENT-SIGNATURE or MCP _meta x402/payment). "
-            "Use /tools/{tool}/sample for rate-limited previews."
+            "Alpha Sentinel Peg-Gap on Base tokenized stocks, paid in USDC over x402. "
+            "Start with tokenized_stock_peg_gap_radar. "
+            "Unpaid preview: POST /tools/{tool}/sample. Research only — no trading."
         ),
     }
 

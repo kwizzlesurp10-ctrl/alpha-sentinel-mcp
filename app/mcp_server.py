@@ -17,18 +17,19 @@ logger = logging.getLogger(__name__)
 # Initialize FastMCP server
 mcp_app = FastMCP(
     "Alpha Sentinel",
-    instructions="""You are Alpha Sentinel, a market intelligence agent that provides real-time cryptocurrency data through paid MCP tools.
+    instructions="""You are Alpha Sentinel. Lead with Peg-Gap on Base tokenized stocks. Research only — no trading.
 
-## Available Tools
-
-### Paid tools (x402 USDC on Base)
-- **fetch_price**: Real-time price lookups ($0.005)
+## Paid tools (x402 USDC on Base)
+- **tokenized_stock_peg_gap_radar**: DEX vs reference gap ($0.03)
+- **tokenized_stock_nav_deviation**: NAV vs underlying ($0.02)
+- **tokenized_stock_research_brief**: research brief ($0.05)
+- **fetch_price**: CoinGecko spot with Coinbase fallback, 45s cache ($0.005)
 - **analyze_volatility**: Z-score anomaly detection ($0.02)
-- **aggregate_sentiment**: Social sentiment aggregation ($0.01)
-- **calculate_risk_score**: Multi-factor risk assessment ($0.03)
-- **generate_market_report**: Comprehensive intelligence reports ($0.15)
+- **aggregate_sentiment**: market-wide Fear & Greed proxy, not social posts ($0.01)
+- **calculate_risk_score**: multi-factor risk ($0.03)
+- **generate_market_report**: intelligence report ($0.15)
 
-Unpaid previews: GET /tools/{name}/sample (rate-limited).""",
+Unpaid preview: POST /tools/{name}/sample.""",
 )
 
 
@@ -38,7 +39,7 @@ Unpaid previews: GET /tools/{name}/sample (rate-limited).""",
 
 @mcp_app.tool()
 async def fetch_price(symbol: str) -> str:
-    """Fetch real-time cryptocurrency price from CoinGecko API.
+    """Spot price from CoinGecko, with Coinbase spot fallback. 45s cache.
     
     PAID - $0.005 per call (x402 USDC). Unpaid preview: /tools/fetch_price/sample
     
@@ -96,13 +97,13 @@ async def aggregate_sentiment(
     sources: list[str] | None = None,
     window_minutes: int = 60
 ) -> str:
-    """Aggregate social media sentiment across multiple sources.
+    """Market-wide Fear & Greed proxy. Macro only, not per-symbol social posts.
     
     PRO/CREDS REQUIRED - $0.01 per call
     
     Args:
-        symbols: List of crypto symbols to analyze
-        sources: Data sources (default: ["twitter", "reddit"])
+        symbols: List of crypto symbols to label with the same macro proxy
+        sources: Accepted and ignored
         window_minutes: Time window (5-1440 min, default: 60)
         
     Returns:

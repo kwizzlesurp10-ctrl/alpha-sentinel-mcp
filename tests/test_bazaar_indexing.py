@@ -158,9 +158,10 @@ async def test_verify_and_settle_applies_backfill(monkeypatch):
 def test_bazaar_branding_fits_cdp_limits():
     from app.config import settings
 
+    assert settings.bazaar_service_name == "Alpha Sentinel Peg-Gap"
     assert settings.bazaar_service_name.startswith("Alpha Sentinel")
     assert len(settings.bazaar_service_name) <= 32
     tags = [t.strip() for t in settings.bazaar_service_tags.split(",") if t.strip()]
+    assert tags == ["tokenized-stocks", "peg-gap", "x402", "base", "volatility"]
     assert 1 <= len(tags) <= 5
-    assert "volatility" in tags
-    assert "crypto" in tags
+    assert all(len(tag) <= 32 for tag in tags)

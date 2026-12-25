@@ -18,9 +18,23 @@ def _base() -> str:
     return public_base_url()
 
 
+X402_TRUST_VERIFICATION = (
+    "x402-trust-verification=v1:"
+    "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAES7UjJ9XFU1xMwtXSfsSyOnBoTxMBdKTvypTHDwxiWeIzJ5k3JLtJRDtBo435MFhItcelm_1GFzzsF3ltaL6tjA"
+)
+
+
 def ownership_proofs() -> list[str]:
-    """Signatures proving the operator controls this origin, if any exist."""
-    return [p.strip() for p in settings.ownership_proofs.split(",") if p.strip()]
+    """Published origin verification, if one exists.
+
+    settings.ownership_proofs wins when set. Otherwise the x402-trust
+    verification key already served at /.well-known/x402-trust.txt is
+    published. That key is not a payTo signature; none is invented here.
+    """
+    configured = [p.strip() for p in settings.ownership_proofs.split(",") if p.strip()]
+    if configured:
+        return configured
+    return [X402_TRUST_VERIFICATION]
 
 
 def paid_resources() -> list[dict[str, Any]]:
@@ -66,10 +80,11 @@ def well_known_x402() -> dict[str, Any]:
 
 def llms_txt() -> str:
     lines = [
-        "# Alpha Sentinel Volatility MCP Server",
+        "# Alpha Sentinel Peg-Gap",
         "",
-        "> Research and market-intelligence data for AI agents. Pay-per-call HTTP APIs and MCP tools over x402: USDC on Base, no API key, no signup.",
-        "> **No trading. No order execution.** Intelligence and alerting only.",
+        "> Peg-Gap radar for Base tokenized stocks: on-chain DEX price versus the underlying reference. NAV deviation, research briefs, and model portfolios follow. Crypto price, volatility, and a market-wide Fear & Greed proxy are the hook, not the product.",
+        "> Pay-per-call HTTP and MCP over x402: USDC on Base, no API key, no signup. Unpaid preview: POST /tools/{name}/sample.",
+        "> **No trading. No order execution.** Research only. Coinbase tokenized stocks are not offered to U.S. persons.",
         "",
         "## Paid Resources",
         "",
@@ -112,14 +127,15 @@ def agent_card() -> dict[str, Any]:
     ]
 
     return {
-        "name": "Alpha Sentinel Volatility",
+        "name": "Alpha Sentinel Peg-Gap",
         "description": (
-            "Real-time crypto market monitoring, statistical volatility alerts, "
-            "and sentiment analysis via x402 MCP / AgentCash pay-per-call."
+            "Peg-Gap radar for Base tokenized stocks: on-chain DEX price versus "
+            "the underlying reference, then NAV deviation and research briefs. "
+            "x402 USDC on Base. Research only — no trading."
         ),
         "url": f"{base}/a2a",
         "preferredTransport": "JSONRPC",
-        "version": "0.2.1",
+        "version": "0.3.0",
         "protocolVersion": "0.3.0",
         "provider": {
             "organization": "SEVTECH",
@@ -199,23 +215,24 @@ def mcp_well_known() -> dict[str, Any]:
         "protocolVersion": "2024-11-05",
         "name": "io.github.kwizzlesurp10-ctrl/alpha-sentinel-mcp",
         "title": "Alpha Sentinel — Predictive Alpha & On-chain Market Intelligence",
-        "version": "0.2.1",
+        "version": "0.3.0",
         "description": (
-            "Agent-Ready Market Research Data & On-chain Market Intelligence MCP Server. "
-            "Provides statistical Z-score volatility alerts, multi-source sentiment "
-            "aggregation, multi-factor crypto risk scoring, and executive market "
-            "intelligence reports via x402 Monetized API (USDC on Base). Research only — no trading."
+            "Peg-Gap on Base tokenized stocks: on-chain DEX price versus the underlying "
+            "reference, plus NAV deviation, research briefs, and model portfolios. "
+            "Crypto price, volatility, and a market-wide Fear & Greed proxy are secondary. "
+            "x402 USDC on Base. Research only — no trading."
         ),
         "keywords": [
-            "Predictive Alpha",
+            "Tokenized Stocks",
+            "Peg-Gap",
+            "x402",
+            "Base",
             "On-chain Market Intelligence",
-            "x402 Monetized API",
+            "NAV Deviation",
             "Agent-Ready Market Research Data",
-            "Crypto Volatility Alerts",
-            "Sentiment Aggregation",
+            "Volatility",
             "MCP Server",
             "AgentCash",
-            "Base USDC",
         ],
         "homepage": base,
         "documentation": f"{base}/docs",

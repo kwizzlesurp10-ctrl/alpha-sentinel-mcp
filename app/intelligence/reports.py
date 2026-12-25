@@ -127,7 +127,7 @@ async def generate_market_report_endpoint(
             try:
                 sent_data = await aggregate_sentiment_endpoint(
                     symbols=[symbol],
-                    sources=["twitter", "reddit"],
+                    sources=None,
                     window_minutes=lookback_days * 24 * 60,
                 )
             except Exception as e:
@@ -258,7 +258,7 @@ async def generate_market_report_endpoint(
                     ) else "macro_proxy"
                 ),
                 "cost_usd": round(total_cost, 2),
-                "data_sources": ["coingecko", "twitter", "reddit"],
+                "data_sources": ["coingecko", "alternative.me_fear_greed"],
                 "processing_time_seconds": round(_time.perf_counter() - started, 3),
             },
             "format_requested": format,

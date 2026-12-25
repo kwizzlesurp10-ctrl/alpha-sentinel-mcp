@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 PROTOCOL_VERSION = "2025-03-26"
 SERVER_NAME = "alpha-sentinel"
-SERVER_VERSION = "0.2.1"
+SERVER_VERSION = "0.3.0"
 
 _WRITE_TOOLS = frozenset({"tokenized_stock_seal_receipt"})
 

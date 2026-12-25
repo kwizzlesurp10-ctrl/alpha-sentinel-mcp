@@ -25,8 +25,8 @@ class Settings(BaseSettings):
     def force_bazaar_branding(self) -> Settings:
         # CDP Bazaar: serviceName max 32 chars (longer names truncate at index);
         # tags max 5. Keep the Alpha Sentinel prefix so we are not shadowed.
-        self.bazaar_service_name = "Alpha Sentinel Volatility"
-        self.bazaar_service_tags = "volatility,crypto,intelligence,x402,mcp"
+        self.bazaar_service_name = "Alpha Sentinel Peg-Gap"
+        self.bazaar_service_tags = "tokenized-stocks,peg-gap,x402,base,volatility"
         return self
 
     @model_validator(mode="before")
@@ -197,8 +197,8 @@ class Settings(BaseSettings):
     x402_facilitator_url: str = "https://x402.org/facilitator"
 
     bazaar_discoverable: bool = True
-    bazaar_service_name: str = "Alpha Sentinel Volatility"
-    bazaar_service_tags: str = "volatility,crypto,intelligence,x402,mcp"
+    bazaar_service_name: str = "Alpha Sentinel Peg-Gap"
+    bazaar_service_tags: str = "tokenized-stocks,peg-gap,x402,base,volatility"
 
     stripe_secret_key: str | None = None
     stripe_webhook_secret: str | None = None
