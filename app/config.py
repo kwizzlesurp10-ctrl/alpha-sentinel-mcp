@@ -220,6 +220,8 @@ class Settings(BaseSettings):
 
     contact_email: str = "kwizzlesurp10@gmail.com"
     ownership_proofs: str = ""
+    # One-time x402 List owner-update token. Public by design; never commit a value.
+    x402list_ownership_token: str = ""
 
     volatility_z_score_threshold: float = 2.0
     sentiment_momentum_window: int = 60

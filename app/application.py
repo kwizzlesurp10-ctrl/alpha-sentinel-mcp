@@ -756,6 +756,13 @@ for _tool_name, _handler in STOCKSMAXXING_HTTP_HANDLERS.items():
         name=f"stocksmaxxing_{_tool_name}",
     )
 
+api.add_api_route(
+    "/peg-gap",
+    STOCKSMAXXING_HTTP_HANDLERS["tokenized_stock_peg_gap_radar"],
+    methods=["GET", "POST"],
+    name="peg_gap_short",
+)
+
 
 _STOCKSMAXXING_STATIC = _STATIC_DIR / "stocksmaxxing"
 
@@ -865,6 +872,15 @@ async def well_known_x402_trust_txt():
     return (
         X402_TRUST_VERIFICATION + "\n"
     )
+
+
+@api.get("/.well-known/x402list.txt", response_class=PlainTextResponse, include_in_schema=False)
+async def well_known_x402list_txt():
+    """One-time x402 List owner-update token. 404 until the env value is set."""
+    token = (settings.x402list_ownership_token or "").strip()
+    if not token:
+        raise HTTPException(status_code=404, detail="x402list token is not set")
+    return token if token.endswith("\n") else token + "\n"
 
 
 @api.get("/llms.txt", response_class=PlainTextResponse)

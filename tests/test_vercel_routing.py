@@ -97,6 +97,19 @@ async def test_peg_gap_sample_is_a_free_preview():
 
 
 @pytest.mark.asyncio
+async def test_peg_gap_short_path_is_the_same_paid_radar():
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post("/peg-gap", json={"symbols": ["CRCLc"]})
+    assert response.status_code == 402
+    resource = response.json().get("resource")
+    assert isinstance(resource, str)
+    assert resource.endswith("/peg-gap")
+    assert "evil" not in resource
+    lowered = {k.lower() for k in response.headers}
+    assert "payment-required" in lowered
+
+
+@pytest.mark.asyncio
 async def test_fetch_price_sample_route(monkeypatch):
     from tests.conftest import MOCK_BTC_USD
 

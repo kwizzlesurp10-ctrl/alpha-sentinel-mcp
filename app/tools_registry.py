@@ -392,6 +392,8 @@ TOOL_HTTP_PATHS = {
 TOOL_HTTP_ALIASES = {
     "/tools/calculate_risk": "calculate_risk_score",
     "/tools/generate_report": "generate_market_report",
+    # Short path sorts ahead of /tools/* on directories that example the first route.
+    "/peg-gap": "tokenized_stock_peg_gap_radar",
 }
 
 
