@@ -876,8 +876,13 @@ async def well_known_x402_trust_txt():
 
 @api.get("/.well-known/x402list.txt", response_class=PlainTextResponse, include_in_schema=False)
 async def well_known_x402list_txt():
-    """One-time x402 List owner-update token. 404 until the env value is set."""
-    token = (settings.x402list_ownership_token or "").strip()
+    """One-time x402 List owner-update proof. Public file, not a payment key.
+
+    Request ecf56df2-aa96-4725-b21b-712cd585ae7d, expires 2026-12-28T10:09:52Z.
+    An env value overrides the published line.
+    """
+    published = "x402list-verify-JvHqN-6uO1_FjB1AHVSI57EPQyEM4ONp5YY6FBoAzy4"
+    token = (settings.x402list_ownership_token or published).strip()
     if not token:
         raise HTTPException(status_code=404, detail="x402list token is not set")
     return token if token.endswith("\n") else token + "\n"
