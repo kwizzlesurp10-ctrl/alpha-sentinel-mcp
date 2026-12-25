@@ -34,6 +34,7 @@ from app.payments import (
     bind_request_base,
     paid_catalog,
     paid_tool_for_request_path,
+    public_base_url,
     reset_request_base,
     resource_url_from_path,
 )
@@ -629,7 +630,7 @@ async def mcp_http_info():
     tools = mcp_tools()
     return {
         "transport": "streamable-http",
-        "url": f"{settings.public_base_url.rstrip('/')}/mcp",
+        "url": f"{public_base_url()}/mcp",
         "protocol": "mcp",
         "methods": ["initialize", "tools/list", "tools/call"],
         "status": "ONLINE",

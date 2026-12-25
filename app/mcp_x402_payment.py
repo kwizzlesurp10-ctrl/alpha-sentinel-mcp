@@ -11,7 +11,7 @@ from app import x402_services
 from app.config import settings
 from app.payment_option_usage import record_payment_option_usage_from_verify_ctx
 from app.payment_options import advertised_networks_csv
-from app.payments import TOOL_PRICES
+from app.payments import TOOL_PRICES, public_base_url
 from app.tool_payment_gate import (
     _tool_discovery_example,
     _tool_discovery_output_example,
@@ -34,8 +34,8 @@ def mcp_resource_url(tool_name: str | None = None) -> str:
     from app.bazaar_indexing import mcp_tool_resource_url
 
     if tool_name:
-        return mcp_tool_resource_url(settings.public_base_url, tool_name)
-    return f"{settings.public_base_url.rstrip('/')}{MCP_STREAMABLE_HTTP_PATH}"
+        return mcp_tool_resource_url(public_base_url(), tool_name)
+    return f"{public_base_url()}{MCP_STREAMABLE_HTTP_PATH}"
 
 
 @lru_cache(maxsize=1)
@@ -144,7 +144,7 @@ def payment_required_structured_content(
         if hasattr(resource, "model_dump")
         else dict(resource),
         "extensions": extensions,
-        "upsell": f"POST {settings.public_base_url.rstrip('/')}/tools/{tool_name}/sample for a free preview",
+        "upsell": f"POST {public_base_url()}/tools/{tool_name}/sample for a free preview",
     }
 
 

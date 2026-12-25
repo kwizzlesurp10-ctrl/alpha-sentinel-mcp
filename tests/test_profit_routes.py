@@ -80,6 +80,26 @@ def test_published_trust_key_is_not_a_forged_payto_signature():
     assert well_known_x402()["ownershipProofs"] == proofs
 
 
+def test_mcp_challenge_uses_the_caller_host():
+    from app.mcp_x402_payment import mcp_resource_url
+
+    token = bind_request_base(_req("sentinel.kwizzlesurp.com"))
+    try:
+        assert mcp_resource_url("tokenized_stock_peg_gap_radar") == (
+            "https://sentinel.kwizzlesurp.com/tools/tokenized_stock_peg_gap_radar"
+        )
+    finally:
+        reset_request_base(token)
+
+    token = bind_request_base(_req("alpha-sentinel-mcp.vercel.app"))
+    try:
+        assert mcp_resource_url("fetch_price").startswith(
+            "https://alpha-sentinel-mcp.vercel.app/tools/fetch_price"
+        )
+    finally:
+        reset_request_base(token)
+
+
 def test_bind_request_base_scopes_public_urls():
     from app.payments import public_base_url
 
